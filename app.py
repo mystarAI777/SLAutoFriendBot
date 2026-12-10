@@ -5207,7 +5207,7 @@ def summarize_holomem_x_memory():
     logger.info(f"✅ ホロメンX記憶の要約完了: 新規エピソード{made}件")
 
 
-def summarize_news_to_holomem_memory():
+def summarize_news_to_holomem_memory(days: int = 2, max_pairs: int = 12):
     """★ v34.7: ホロライブニュース→ホロメン別エピソード (holomem_x_memory, source='news')。
     記事に書いてある事実だけを記憶化し、上限超過分は summarize_holomem_x_memory が畳み込む"""
     ensure_x_memory_tables()
@@ -5225,11 +5225,11 @@ def summarize_news_to_holomem_memory():
                 pass
             name_map[_m] = sorted(set(_kws), key=len, reverse=True)
 
-        cutoff = datetime.utcnow() - timedelta(days=2)
+        cutoff = datetime.utcnow() - timedelta(days=days)
         with get_db_session() as _s:
             rows = [(n.id, n.title or '', n.content or '', n.url or '', n.created_at)
                     for n in _s.query(HololiveNews).filter(HololiveNews.created_at >= cutoff)
-                    .order_by(HololiveNews.created_at.desc()).limit(60).all() if n is not None]
+                    .order_by(HololiveNews.created_at.desc()).limit(max(60, days * 30)).all() if n is not None]
         with engine.connect() as conn:
             done = {(r[0], r[1]) for r in conn.execute(text(
                 "SELECT member_name, source_url FROM holomem_x_memory WHERE source = 'news'"
@@ -5243,7 +5243,7 @@ def summarize_news_to_holomem_memory():
             for m in hit[:3]:
                 if (m, src_key) not in done:
                     pairs.append((m, title, content, src_key, created))
-        pairs = pairs[:12]
+        pairs = pairs[:max_pairs]
         if not pairs:
             logger.info("📰 ニュース→ホロメン記憶: 新規対象なし")
             return
@@ -5265,7 +5265,9 @@ def summarize_news_to_holomem_memory():
 
 【ルール】
 - episode: 記事に書いてある事実だけ。推測・創作・記事にない情報の追加は禁止。客観的に80文字以内
-- feeling: もちこの感想(一人称あてぃし・ギャル口調・50文字以内)。事実を足さない
+- feeling: もちこの感想(50文字以内)。一人称は「あてぃし」、語尾は「〜じゃん」「〜て感じ」「〜よね」「〜だし」のギャル口調。事実を足さない
+- 呼び方: 苗字は使わず愛称で呼ぶ(例: 角巻わため→わため、星街すいせい→すいせい、不知火フレア→フレア、ときのそら→そら)。「ちゃん」を付けるなら愛称の方に付ける
+- feelingの例: 「わため、3rdライブ武道館とかマジ熱いじゃん！絶対観たいて感じ」
 - そのメンバーと関係が薄い記事、単なる宣伝・グッズの羅列は null
 - importance: 1〜5の整数(周年・ライブ・大型発表は高め)
 
@@ -5307,6 +5309,11 @@ def summarize_news_to_holomem_memory():
         logger.info(f"✅ ニュース→ホロメン記憶: 新規エピソード{made}件 (対象{len(pairs)}件)")
     except Exception as e:
         logger.error(f"❌ ニュース→ホロメン記憶エラー: {e}")
+
+
+def backfill_news_to_holomem_memory():
+    """★ v34.8: ニュース→ホロメン記憶の初回まとめ取り込み (過去30日・最大60件)。重複はsource_urlで除外される"""
+    summarize_news_to_holomem_memory(days=30, max_pairs=60)
 
 
 def get_x_memory_context(detected_name: str, message: str) -> str:
@@ -5859,6 +5866,8 @@ TASK_SCHEDULE: Dict[str, Dict] = {
     'summarize_x_memory':   {'func': 'summarize_holomem_x_memory',       'interval_hours': 23.0},   # 1日1回
     # ★ v34.7: ニュース→ホロメン別エピソード
     'news_to_memory':       {'func': 'summarize_news_to_holomem_memory', 'interval_hours': 23.0},   # 1日1回
+    # ★ v34.8: 初回のみ過去30日分を取り込む (以後は約10年間隔=実質1回)
+    'news_to_memory_backfill': {'func': 'backfill_news_to_holomem_memory', 'interval_hours': 87600.0},
 }
 
 # タスク名 → 実際の関数のマッピング (initialize_app内で設定)
@@ -10195,6 +10204,7 @@ def initialize_app():
         'fetch_x_posts':      fetch_holomem_x_posts,
         'summarize_x_memory': summarize_holomem_x_memory,
         'news_to_memory': summarize_news_to_holomem_memory,
+        'news_to_memory_backfill': backfill_news_to_holomem_memory,
     })
 
     # ★ v33.11 変更: 起動時に Gemini API を使う処理をすぐに走らせない
