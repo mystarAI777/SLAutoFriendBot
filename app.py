@@ -6817,7 +6817,42 @@ def generate_ai_response(user_data: UserData, message: str, history: List[Dict],
         if any(kw in message for kw in holo_keywords):
             with get_db_session() as session_news:
                 # ★ v33.16: 5件+200文字に拡張（番号付きリスト引用に対応）
-                latest_news = session_news.query(HololiveNews).order_by(HololiveNews.created_at.desc()).limit(5).all()
+                _cand_news = session_news.query(HololiveNews).order_by(HololiveNews.created_at.desc()).limit(80).all()
+                try:
+                    _seen_titles = set()
+                    _uniq_news = []
+                    for _cn in _cand_news:
+                        if _cn is None or not _cn.title:
+                            continue
+                        _tk = re.sub(r'^\d{4}[年./]\d{1,2}[月./]\d{1,2}日?\s*', '', _cn.title)
+                        _tk = _tk.replace(' - ホロライブ公式', '').strip()
+                        if _tk in _seen_titles:
+                            continue
+                        _seen_titles.add(_tk)
+                        _uniq_news.append(_cn)
+                    _topic_kws = ['10周年', '周年', '年末', 'ゆくホロ', 'カウントダウン', 'hololive Next', 'EXPO', 'fes', 'フェス', 'イベント', '発表', 'ライブ', '1月', '2月', '3月', '4月', 'アニメ', 'ホロドリ', 'グッズ', 'コラボ', '新衣装', 'デビュー', '卒業', '新人']
+                    _hit_kws = [_k for _k in _topic_kws if _k.lower() in message.lower()]
+                    _picked = _uniq_news[:2]
+                    _rest = _uniq_news[2:]
+                    _scored = []
+                    for _idx, _rn in enumerate(_rest):
+                        _ttl = _rn.title or ''
+                        _txt = (_ttl + ' ' + (_rn.content or '')[:300]).lower()
+                        _sc = sum(2 for _k in _hit_kws if _k.lower() in _txt)
+                        if '公式' in _ttl or 'ホロライブプロダクション' in _ttl or 'hololive Next' in _ttl or '10周年' in _ttl:
+                            _sc += 1
+                        _scored.append((_sc, -_idx, _rn))
+                    _scored.sort(key=lambda _x: (_x[0], _x[1]), reverse=True)
+                    _picked += [_x[2] for _x in _scored if _x[0] > 0][:3]
+                    for _rn in _rest:
+                        if len(_picked) >= 5:
+                            break
+                        if _rn not in _picked:
+                            _picked.append(_rn)
+                    latest_news = _picked[:5]
+                except Exception as _pick_err:
+                    logger.error(f"News pick error: {_pick_err}")
+                    latest_news = _cand_news[:5]
                 if latest_news:
                     news_lines = []
                     for i, n in enumerate(latest_news, 1):
