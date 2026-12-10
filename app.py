@@ -5207,6 +5207,108 @@ def summarize_holomem_x_memory():
     logger.info(f"✅ ホロメンX記憶の要約完了: 新規エピソード{made}件")
 
 
+def summarize_news_to_holomem_memory():
+    """★ v34.7: ホロライブニュース→ホロメン別エピソード (holomem_x_memory, source='news')。
+    記事に書いてある事実だけを記憶化し、上限超過分は summarize_holomem_x_memory が畳み込む"""
+    ensure_x_memory_tables()
+    if not _x_tables_ready:
+        return
+    try:
+        handles = get_holomem_x_handles()
+        name_map: Dict[str, List[str]] = {}
+        for _m in handles.keys():
+            _kws = [_m]
+            try:
+                with holomem_manager._lock:
+                    _kws += [k for k in holomem_manager._keywords.get(_m, []) if k and len(k) >= 3]
+            except Exception:
+                pass
+            name_map[_m] = sorted(set(_kws), key=len, reverse=True)
+
+        cutoff = datetime.utcnow() - timedelta(days=2)
+        with get_db_session() as _s:
+            rows = [(n.id, n.title or '', n.content or '', n.url or '', n.created_at)
+                    for n in _s.query(HololiveNews).filter(HololiveNews.created_at >= cutoff)
+                    .order_by(HololiveNews.created_at.desc()).limit(60).all() if n is not None]
+        with engine.connect() as conn:
+            done = {(r[0], r[1]) for r in conn.execute(text(
+                "SELECT member_name, source_url FROM holomem_x_memory WHERE source = 'news'"
+            )).fetchall()}
+
+        pairs = []
+        for nid, title, content, url, created in rows:
+            src_key = (url or f"news:{nid}")[:300]
+            head = title + ' ' + content[:150]
+            hit = [m for m, kws in name_map.items() if any(k in head for k in kws)]
+            for m in hit[:3]:
+                if (m, src_key) not in done:
+                    pairs.append((m, title, content, src_key, created))
+        pairs = pairs[:12]
+        if not pairs:
+            logger.info("📰 ニュース→ホロメン記憶: 新規対象なし")
+            return
+
+        made = 0
+        for i in range(0, len(pairs), 6):
+            chunk = pairs[i:i + 6]
+            if i > 0:
+                time.sleep(X_GROQ_INTERVAL_SEC)
+            lines = []
+            for j, (m, title, content, src_key, created) in enumerate(chunk, 1):
+                jst = created + timedelta(hours=9)
+                body = content[:200] if content and content != title else ''
+                lines.append(f"[{j}] メンバー: {m} / 日付: {jst.strftime('%m/%d')} / タイトル: {title[:120]} / 本文: {body}")
+            prompt = f"""あなたは「もちこ」というホロライブ大好きなギャルのホロリスです。
+以下はホロライブ関連のニュースです。番号ごとに、指定されたメンバーについて記憶に残すエピソードを作ってください。
+
+{chr(10).join(lines)}
+
+【ルール】
+- episode: 記事に書いてある事実だけ。推測・創作・記事にない情報の追加は禁止。客観的に80文字以内
+- feeling: もちこの感想(一人称あてぃし・ギャル口調・50文字以内)。事実を足さない
+- そのメンバーと関係が薄い記事、単なる宣伝・グッズの羅列は null
+- importance: 1〜5の整数(周年・ライブ・大型発表は高め)
+
+【出力形式】JSONオブジェクトのみ (前置き・コードブロック禁止)
+{{"1": {{"episode": "...", "feeling": "...", "importance": 3}}, "2": null}}
+"""
+            raw = _x_call_groq_light(prompt, 1200)
+            if raw is None:
+                logger.warning("⚠️ ニュース記憶: LLM失敗のため次回再試行")
+                continue
+            data = {}
+            try:
+                st, en = raw.find('{'), raw.rfind('}')
+                if st >= 0 and en > st:
+                    data = json.loads(raw[st:en + 1])
+            except Exception:
+                data = {}
+            if not isinstance(data, dict):
+                continue
+            with engine.connect() as conn:
+                with conn.begin():
+                    for j, (m, title, content, src_key, created) in enumerate(chunk, 1):
+                        it = data.get(str(j))
+                        if not isinstance(it, dict):
+                            continue
+                        ep = str(it.get('episode') or '').strip()
+                        if not ep:
+                            continue
+                        try:
+                            imp = max(1, min(5, int(it.get('importance') or 3)))
+                        except Exception:
+                            imp = 3
+                        conn.execute(text(
+                            "INSERT INTO holomem_x_memory (member_name, kind, episode, feeling, importance, source, source_url, event_date) "
+                            "VALUES (:m, 'episode', :e, :f, :i, 'news', :u, :d)"
+                        ), {"m": m, "e": ep[:380], "f": str(it.get('feeling') or '').strip()[:190],
+                            "i": imp, "u": src_key, "d": created})
+                        made += 1
+        logger.info(f"✅ ニュース→ホロメン記憶: 新規エピソード{made}件 (対象{len(pairs)}件)")
+    except Exception as e:
+        logger.error(f"❌ ニュース→ホロメン記憶エラー: {e}")
+
+
 def get_x_memory_context(detected_name: str, message: str) -> str:
     """会話用: 直近48hのX投稿・エピソード・WEB補完キャッシュをコンテキスト化"""
     member_name = resolve_holomem_canonical(detected_name)
@@ -5755,6 +5857,8 @@ TASK_SCHEDULE: Dict[str, Dict] = {
     # ★ v34.1: ホロメンX記憶
     'fetch_x_posts':        {'func': 'fetch_holomem_x_posts',            'interval_hours': 11.0},   # 1日2回
     'summarize_x_memory':   {'func': 'summarize_holomem_x_memory',       'interval_hours': 23.0},   # 1日1回
+    # ★ v34.7: ニュース→ホロメン別エピソード
+    'news_to_memory':       {'func': 'summarize_news_to_holomem_memory', 'interval_hours': 23.0},   # 1日1回
 }
 
 # タスク名 → 実際の関数のマッピング (initialize_app内で設定)
@@ -10090,6 +10194,7 @@ def initialize_app():
         # ★ v34.1: ホロメンX記憶
         'fetch_x_posts':      fetch_holomem_x_posts,
         'summarize_x_memory': summarize_holomem_x_memory,
+        'news_to_memory': summarize_news_to_holomem_memory,
     })
 
     # ★ v33.11 変更: 起動時に Gemini API を使う処理をすぐに走らせない
