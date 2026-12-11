@@ -5207,7 +5207,7 @@ def summarize_holomem_x_memory():
     logger.info(f"✅ ホロメンX記憶の要約完了: 新規エピソード{made}件")
 
 
-def summarize_news_to_holomem_memory(days: int = 2, max_pairs: int = 12):
+def summarize_news_to_holomem_memory(days: int = 2, max_pairs: int = 12, newer_than_days: int = 0):
     """★ v34.7: ホロライブニュース→ホロメン別エピソード (holomem_x_memory, source='news')。
     記事に書いてある事実だけを記憶化し、上限超過分は summarize_holomem_x_memory が畳み込む"""
     ensure_x_memory_tables()
@@ -5228,7 +5228,7 @@ def summarize_news_to_holomem_memory(days: int = 2, max_pairs: int = 12):
         cutoff = datetime.utcnow() - timedelta(days=days)
         with get_db_session() as _s:
             rows = [(n.id, n.title or '', n.content or '', n.url or '', n.created_at)
-                    for n in _s.query(HololiveNews).filter(HololiveNews.created_at >= cutoff)
+                    for n in _s.query(HololiveNews).filter(HololiveNews.created_at >= cutoff, HololiveNews.created_at <= datetime.utcnow() - timedelta(days=newer_than_days))
                     .order_by(HololiveNews.created_at.desc()).limit(max(60, days * 30)).all() if n is not None]
         with engine.connect() as conn:
             done = {(r[0], r[1]) for r in conn.execute(text(
@@ -5269,6 +5269,7 @@ def summarize_news_to_holomem_memory(days: int = 2, max_pairs: int = 12):
 - 呼び方: 苗字は使わず愛称で呼ぶ(例: 角巻わため→わため、星街すいせい→すいせい、不知火フレア→フレア、ときのそら→そら)。「ちゃん」を付けるなら愛称の方に付ける
 - feelingの例: 「わため、3rdライブ武道館とかマジ熱いじゃん！絶対観たいて感じ」
 - そのメンバーと関係が薄い記事、単なる宣伝・グッズの羅列は null
+- 指定メンバーが記事の主役(主語)でない場合(他のメンバーが主役で、名前が出てくるだけ)は必ず null。episodeの主語は必ず指定メンバー本人にすること
 - importance: 1〜5の整数(周年・ライブ・大型発表は高め)
 
 【出力形式】JSONオブジェクトのみ (前置き・コードブロック禁止)
@@ -5316,6 +5317,11 @@ def backfill_news_to_holomem_memory():
     summarize_news_to_holomem_memory(days=30, max_pairs=60)
 
 
+def backfill2_news_to_holomem_memory():
+    """★ v34.9: 初回バックフィルの上限(60件)で届かなかった古い分(24日前より前〜75日前)を1回だけ取り込む"""
+    summarize_news_to_holomem_memory(days=75, max_pairs=60, newer_than_days=24)
+
+
 def get_x_memory_context(detected_name: str, message: str) -> str:
     """会話用: 直近48hのX投稿・エピソード・WEB補完キャッシュをコンテキスト化"""
     member_name = resolve_holomem_canonical(detected_name)
@@ -5330,15 +5336,24 @@ def get_x_memory_context(detected_name: str, message: str) -> str:
                 "ORDER BY posted_at DESC LIMIT 3"
             ), {"m": member_name}).fetchall()
             eps = conn.execute(text(
-                "SELECT episode, feeling, event_date, created_at FROM holomem_x_memory "
+                "SELECT episode, feeling, event_date, created_at, importance FROM holomem_x_memory "
                 "WHERE member_name = :m AND kind = 'episode' "
                 "ORDER BY importance DESC, COALESCE(event_date, created_at) DESC LIMIT 5"
+            ), {"m": member_name}).fetchall()
+            eps_news = conn.execute(text(
+                "SELECT episode, feeling, event_date, created_at, importance FROM holomem_x_memory "
+                "WHERE member_name = :m AND kind = 'episode' AND source = 'news' "
+                "ORDER BY importance DESC, COALESCE(event_date, created_at) DESC LIMIT 2"
             ), {"m": member_name}).fetchall()
             caches = conn.execute(text(
                 "SELECT id, kind, episode, keywords, mention_count, source FROM holomem_x_memory "
                 "WHERE member_name = :m AND keywords IS NOT NULL AND keywords <> ''"
             ), {"m": member_name}).fetchall()
 
+        if eps_news:
+            _news_eps = {_ne.episode for _ne in eps_news}
+            eps = list(eps_news) + [_e for _e in eps if _e.episode not in _news_eps][:5 - len(eps_news)]
+            eps.sort(key=lambda _e: (-(_e.importance or 0), -((_e.event_date or _e.created_at).timestamp())))
         if posts:
             ctx += f"\n【{member_name}の直近のXポスト(本人)】\n"
             for p in posts:
@@ -5868,6 +5883,8 @@ TASK_SCHEDULE: Dict[str, Dict] = {
     'news_to_memory':       {'func': 'summarize_news_to_holomem_memory', 'interval_hours': 23.0},   # 1日1回
     # ★ v34.8: 初回のみ過去30日分を取り込む (以後は約10年間隔=実質1回)
     'news_to_memory_backfill': {'func': 'backfill_news_to_holomem_memory', 'interval_hours': 87600.0},
+    # ★ v34.9: 初回バックフィルで届かなかった古い分を1回だけ
+    'news_to_memory_backfill2': {'func': 'backfill2_news_to_holomem_memory', 'interval_hours': 87600.0},
 }
 
 # タスク名 → 実際の関数のマッピング (initialize_app内で設定)
@@ -10205,6 +10222,7 @@ def initialize_app():
         'summarize_x_memory': summarize_holomem_x_memory,
         'news_to_memory': summarize_news_to_holomem_memory,
         'news_to_memory_backfill': backfill_news_to_holomem_memory,
+        'news_to_memory_backfill2': backfill2_news_to_holomem_memory,
     })
 
     # ★ v33.11 変更: 起動時に Gemini API を使う処理をすぐに走らせない
