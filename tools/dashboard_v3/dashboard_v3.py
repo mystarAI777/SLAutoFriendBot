@@ -337,6 +337,7 @@ def attach_info(items, out):
 
 # --- v3: GPUプロセス別VRAM・処理中タスク・VRAM履歴 ---
 import collections
+import datetime
 
 _GP = {"t": 0, "v": None}
 _CJ = {}
@@ -419,17 +420,93 @@ def parse_sched(txt):
     return sorted(res, key=lambda t: (t["state"] != "Running", t["next"] or "~"))
 
 
+def hermes_homes():
+    c = [os.environ.get("HERMES_HOME"),
+         os.path.join(os.environ["LOCALAPPDATA"], "hermes") if os.environ.get("LOCALAPPDATA") else None,
+         os.path.join(os.path.expanduser("~"), ".hermes")]
+    return list(dict.fromkeys(x for x in c if x and os.path.isdir(x)))
+
+
+def hermes_files():
+    res = []
+    for h in hermes_homes():
+        res.append(os.path.join(h, "cron", "jobs.json"))
+        pd = os.path.join(h, "profiles")
+        if os.path.isdir(pd):
+            res += [os.path.join(pd, n, "cron", "jobs.json") for n in sorted(os.listdir(pd))]
+    return [p for p in res if os.path.isfile(p)]
+
+
+def _lt(s):
+    # ISO8601 -> ローカル時刻 "YYYY-MM-DD HH:MM"、(文字列, epoch秒) を返す
+    if not s:
+        return "", None
+    try:
+        t = datetime.datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+        if t.tzinfo:
+            t = t.astimezone()
+        return t.strftime("%Y-%m-%d %H:%M"), (t.timestamp() if t.tzinfo else t.timestamp())
+    except Exception:
+        return str(s)[:16].replace("T", " "), None
+
+
+def parse_hermes(txt, now=None):
+    # プロンプト本文(prompt)は読まない。名前・スケジュール・時刻・状態だけを使う
+    now = now or time.time()
+    d = json.loads(txt or "{}")
+    jobs = d.get("jobs") if isinstance(d, dict) else d
+    res = []
+    for j in jobs or []:
+        if not isinstance(j, dict):
+            continue
+        sch = j.get("schedule")
+        disp = (sch.get("display") or sch.get("expr") or sch.get("kind") or "") if isinstance(sch, dict) else str(sch or "")
+        paused = (j.get("enabled") is False) or str(j.get("state") or "").lower() in ("paused", "completed")
+        last, _ = _lt(j.get("last_run_at"))
+        nxt, nts = _lt(j.get("next_run_at"))
+        ls = str(j.get("last_status") or "").lower()
+        err = str(j.get("last_error") or j.get("last_fire_error") or "")[:100]
+        running = ls in ("running", "in_progress", "started")
+        overdue = (not paused) and nts is not None and nts < now - 900
+        if running:
+            result, bad = "実行中", False
+        elif ls in ("", "ok", "success", "succeeded", "completed", "none"):
+            result, bad = ("成功" if ls else "未実行"), False
+        else:
+            result, bad = "失敗（%s）%s" % (ls, (" " + err) if err else ""), True
+        if overdue:
+            result, bad = "遅延（予定時刻を過ぎても未実行。ゲートウェイ停止の可能性）", True
+        res.append({"name": "Hermes: " + str(j.get("name") or j.get("id") or "?"),
+                    "state": "Disabled" if paused else ("Running" if running else "Ready"),
+                    "last": last, "next": "" if paused else nxt, "result": result, "bad": bad,
+                    "action": "Hermes cron " + disp})
+    return res
+
+
+def hermes_jobs():
+    res = []
+    for p in hermes_files():
+        try:
+            with open(p, "r", encoding="utf-8-sig") as f:
+                res += parse_hermes(f.read())
+        except Exception:
+            pass
+    return res
+
+
 def sched_loop():
     while True:
-        r = None
+        win = None
         if IS_WIN:
             try:
                 o = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", SCHED_PS],
                                    capture_output=True, encoding="utf-8", errors="replace",
                                    timeout=60, creationflags=NOWIN).stdout
-                r = parse_sched(o)
+                win = parse_sched(o)
             except Exception:
-                r = None
+                win = None
+        her = safe(hermes_jobs, [])
+        r = None if (win is None and not her and not IS_WIN) else sorted((win or []) + her, key=lambda t: (t["state"] != "Running", t["next"] or "~"))
         _ST["v"], _ST["t"] = r, time.time()
         time.sleep(15)
 
@@ -763,7 +840,7 @@ button:disabled{opacity:.35;cursor:default}
 .pane{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;min-height:0}
 .ph{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px}
 .ph b{font-size:16px}.mut{color:var(--mut);font-size:13px}
-.tiles{flex:1;display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));grid-auto-rows:minmax(170px,320px);gap:12px;overflow:auto;min-height:0;padding:6px;align-content:start}
+.tiles{flex:1;display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));grid-auto-rows:minmax(170px,360px);gap:12px;overflow:auto;min-height:0;padding:6px;align-content:start}
 .tile{position:relative;overflow:hidden;border:2px solid var(--bd);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:4px;cursor:pointer;background:var(--card)}
 .tile.busy{border-color:var(--ok);background:var(--okbg);animation:glow 1.8s ease-in-out infinite}
 .tile.idle{border-color:var(--bt);background:var(--idbg)}
@@ -772,7 +849,7 @@ button:disabled{opacity:.35;cursor:default}
 .ic{font-size:clamp(26px,2.2vw,40px);line-height:1}
 .badge{font-size:12px;font-weight:700;border-radius:6px;padding:2px 10px;white-space:nowrap;background:var(--card)}
 .badge.on{color:var(--ok)}.badge.id{color:var(--bt)}.badge.sl{color:var(--sl)}.badge.off{color:var(--mut)}
-.tm{font-size:clamp(20px,1.9vw,34px);font-weight:800;line-height:1.25;word-break:break-all;margin-top:2px}
+.tm{font-size:clamp(20px,1.6vw,28px);font-weight:800;line-height:1.25;word-break:break-all;margin-top:2px}
 .tt{font-size:clamp(15px,1.2vw,21px);flex:1}
 .tf{font-size:clamp(12px,.9vw,15px);color:var(--mut)}
 .runbar{position:absolute;left:0;right:0;bottom:0;height:5px;background:repeating-linear-gradient(90deg,var(--ok) 0 22px,transparent 22px 44px);background-size:44px 5px;animation:slide .9s linear infinite}
@@ -780,8 +857,8 @@ button:disabled{opacity:.35;cursor:default}
 @keyframes glow{50%{box-shadow:0 0 0 4px var(--okbg),0 0 18px 2px var(--ok)}}
 @media (prefers-reduced-motion:reduce){.tile.busy,.runbar,.srow.run{animation:none}}
 .empty{display:flex;align-items:center;justify-content:center;text-align:center;color:var(--mut);grid-column:1/-1;font-size:16px;white-space:pre-line}
-.srow{display:flex;gap:8px;align-items:center;padding:7px 8px;border-radius:10px;margin-bottom:6px;background:var(--off);font-size:14px}
-.srow b{flex:1;word-break:break-all}
+.srow{display:flex;flex-wrap:wrap;gap:2px 8px;align-items:center;padding:7px 8px;border-radius:10px;margin-bottom:6px;background:var(--off);font-size:14px}
+.srow b{flex:1 1 150px;min-width:0;word-break:break-all}.srow>span:last-child{min-width:0;overflow-wrap:anywhere;max-width:100%}
 .srow.run{background:var(--okbg);animation:glow 1.8s ease-in-out infinite}.srow.bad{background:var(--wrbg);color:var(--wr)}
 .sh{font-size:12px;font-weight:700;color:var(--mut);margin:8px 0 5px;letter-spacing:.05em}
 .sched{flex:1;overflow:auto;min-height:0}
@@ -858,7 +935,7 @@ function renderSched(d){
  const run=S.filter(t=>t.state==='Running'),bad=S.filter(t=>t.bad&&t.state!=='Disabled'&&t.state!=='Running');
  const nx=S.filter(t=>t.state!=='Running'&&t.state!=='Disabled'&&t.next).sort((a,b)=>a.next<b.next?-1:1).slice(0,5);
  document.getElementById('schn').textContent='実行中 '+run.length+' ／ 失敗 '+bad.length;
- if(run.length){k.push($('div',{class:'sh'},'実行中'));run.forEach(t=>k.push($('div',{class:'srow run'},$('span',{class:'dot on'}),$('b',{},t.name),$('span',{class:'mut'},'前回開始 '+(t.last.slice(11)||'-')))))}
+ if(run.length){k.push($('div',{class:'sh'},'実行中'));run.forEach(t=>k.push($('div',{class:'srow run'},$('span',{class:'dot on'}),$('b',{},t.name),$('span',{class:'mut'},t.last?'前回開始 '+t.last.slice(11):''))))}
  if(bad.length){k.push($('div',{class:'sh'},'前回失敗'));bad.forEach(t=>k.push($('div',{class:'srow bad'},$('b',{},t.name),$('span',{},t.result))))}
  k.push($('div',{class:'sh'},'次に動く'));
  if(nx.length)nx.forEach(t=>k.push($('div',{class:'srow'},$('span',{class:'dot id'}),$('b',{},t.name),$('span',{},rel(t.next)))));else k.push($('div',{class:'mut'},'予定なし'));
@@ -886,7 +963,7 @@ function viewSched(d){const S=d.sched||[],k=[];
  d.services.concat(d.others).filter(v=>(v.schedules||[]).length).forEach(v=>{const t2=$('table',{class:'tb'},$('tr',{},...['ワークフロー','直近の実行','結果'].map(x=>$('th',{},x))));
   v.schedules.forEach(w=>t2.append($('tr',{},$('td',{},$('b',{},w.name)),$('td',{},w.last||'-'),$('td',{class:w.status==='error'||w.status==='crashed'?'bad':''},w.status))));
   k.push($('div',{class:'sh'},v.name+'：定期実行ワークフロー'),t2)});
- k.push($('div',{class:'mut',style:'margin-top:10px'},'Hermesのcron（llama-qwythos-ensure 等）は、一覧の取得方法が未確認のため未対応です。'));return k}
+ k.push($('div',{class:'mut',style:'margin-top:10px'},'Hermes のcronは <HERMES_HOME>/cron/jobs.json から読み取り専用で取得しています（config.yaml は読みません）。'));return k}
 function viewMisc(d){const k=[];
  k.push($('div',{class:'sh'},'モデル・状態の詳細'));
  d.services.concat(d.others).filter(v=>v.info&&v.info.length).forEach(v=>k.push($('div',{class:'kv'},$('b',{},v.name),...v.info.map(x=>$('div',{},'　'+x)))));
