@@ -235,7 +235,7 @@ def probe_n8n(port, proc):
     wfs = http_json(port, "/api/v1/workflows?active=true&limit=100", hd).get("data") or []
     head = "有効WF %d件" % len(wfs)
     lines.append("有効ワークフロー %d 件" % len(wfs))
-    allm = []
+    allm, scheds = [], []
     for w in wfs[:20]:
         sched, models = False, []
         for n in (w.get("nodes") or []):
@@ -247,13 +247,18 @@ def probe_n8n(port, proc):
             if isinstance(m, str) and m and ("langchain" in t or "openai" in t.lower() or "ollama" in t.lower()):
                 models.append(m)
         allm += models
+        if sched:
+            le = safe(lambda: (http_json(port, "/api/v1/executions?workflowId=%s&limit=1" % w.get("id"), hd).get("data") or [{}])[0], {}) or {}
+            scheds.append({"name": w.get("name"), "status": le.get("status") or "実行履歴なし",
+                           "last": str(le.get("startedAt") or "").replace("T", " ")[:16]})
         lines.append("・%s%s%s" % (w.get("name"), "［定期実行］" if sched else "",
                                    ("　モデル: " + ", ".join(dict.fromkeys(models))) if models else ""))
     ex = safe(lambda: http_json(port, "/api/v1/executions?status=running&limit=20", hd).get("data") or [], [])
     nm = {str(w.get("id")): w.get("name") for w in wfs}
     run = list(dict.fromkeys(nm.get(str(e.get("workflowId")), str(e.get("workflowId"))) for e in ex))
     task = ("実行中 %d件: %s" % (len(ex), ", ".join(run))) if ex else ""
-    return {"head": head, "lines": lines, "model": ", ".join(dict.fromkeys(allm)), "task": task, "busy": bool(ex)}
+    return {"head": head, "lines": lines, "model": ", ".join(dict.fromkeys(allm)), "task": task, "busy": bool(ex),
+            "schedules": scheds}
 
 
 def probe_tts(port, proc):
@@ -308,6 +313,7 @@ def attach_info(items, out):
     jobs = []
     for d in items:
         d["kind"], d["info"], d["info_head"], d["model"], d["task"], d["busy"] = None, [], "", "", "", False
+        d["schedules"] = []
         if not d["running"] or d.get("monitor_only"):
             continue
         pr = d.get("proc") or {}
@@ -323,6 +329,7 @@ def attach_info(items, out):
         r = safe(lambda: f.result(timeout=8), None) or {}
         d["kind"], d["info"], d["info_head"] = kind, r.get("lines", []), r.get("head", "")
         d["model"], d["task"], d["busy"] = r.get("model", ""), r.get("task", ""), bool(r.get("busy"))
+        d["schedules"] = r.get("schedules", [])
     dk = safe(lambda: dkf.result(timeout=8), None)
     ex.shutdown(wait=False)
     return dk
@@ -375,6 +382,56 @@ def gpu_proc_loop():
                 r = None
         _GP["v"], _GP["t"] = r, time.time()
         time.sleep(3)
+
+
+# --- v3: スケジュールタスク（Windowsタスクスケジューラ）---
+_ST = {"t": 0, "v": None}
+SCHED_KEYS = ("hermes", "llama", "comfy", "n8n", "ideas", "installed", "mode", "python", "uv.exe", "claude", ".bat", ".py")
+SCHED_PS = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8;$ErrorActionPreference='SilentlyContinue';"
+            "Get-ScheduledTask|Where-Object{$_.TaskPath -notlike '\\Microsoft*'}|ForEach-Object{"
+            "$i=$_|Get-ScheduledTaskInfo;"
+            "$a=($_.Actions|ForEach-Object{'{0} {1}' -f $_.Execute,$_.Arguments}) -join ' ';"
+            "[pscustomobject]@{n=$_.TaskName;s=[string]$_.State;a=$a;"
+            "l=$(if($i.LastRunTime){$i.LastRunTime.ToString('s')});"
+            "x=$(if($i.NextRunTime){$i.NextRunTime.ToString('s')});r=[int64]$i.LastTaskResult}}|"
+            "ConvertTo-Json -Compress")
+RES_LABEL = {0: "成功", 267009: "実行中", 267011: "未実行", 267014: "停止された"}
+
+
+def parse_sched(txt):
+    d = json.loads(txt or "[]")
+    if isinstance(d, dict):
+        d = [d]
+    extra = [x.strip().lower() for x in os.environ.get("DASH_TASKS", "").split(",") if x.strip()]
+    res = []
+    for x in d:
+        nm = str(x.get("n") or "")
+        text = (nm + " " + str(x.get("a") or "")).lower()
+        if not (any(k in text for k in SCHED_KEYS) or any(k in nm.lower() for k in extra)):
+            continue
+        last = str(x.get("l") or "")
+        last = "" if last[:4] in ("1999", "1601", "0001") else last.replace("T", " ")[:16]
+        r = x.get("r")
+        res.append({"name": nm, "state": str(x.get("s") or ""), "last": last,
+                    "next": str(x.get("x") or "").replace("T", " ")[:16],
+                    "result": RES_LABEL.get(r, "失敗（コード %s）" % r),
+                    "bad": r not in RES_LABEL, "action": str(x.get("a") or "")[:120]})
+    return sorted(res, key=lambda t: (t["state"] != "Running", t["next"] or "~"))
+
+
+def sched_loop():
+    while True:
+        r = None
+        if IS_WIN:
+            try:
+                o = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", SCHED_PS],
+                                   capture_output=True, encoding="utf-8", errors="replace",
+                                   timeout=60, creationflags=NOWIN).stdout
+                r = parse_sched(o)
+            except Exception:
+                r = None
+        _ST["v"], _ST["t"] = r, time.time()
+        time.sleep(15)
 
 
 def tree_pids(pid):
@@ -500,7 +557,8 @@ def status():
     if ex:
         warn.append("外部公開(0.0.0.0)で待受中: " + " / ".join(ex))
     return {"now": time.time(), "services": items, "others": out, "gpu": gp, "warnings": warn, "docker": dk,
-            "gpu_other": gother, "vram_hist": hist}
+            "gpu_other": gother, "vram_hist": hist,
+            "sched": _ST["v"], "sched_ready": _ST["t"] > 0}
 
 
 def match_ok(s, info):
@@ -690,10 +748,7 @@ h1{font-size:20px;margin:0}h2{font-size:14px;margin:22px 0 8px;color:var(--mut);
 .big{font-size:30px;font-weight:700;letter-spacing:-.01em}
 .pill{font-size:13px;font-weight:600;border-radius:999px;padding:2px 12px}
 .pill.lo{background:var(--okbg);color:var(--ok)}.pill.mid{background:var(--idbg);color:var(--bt)}.pill.hi{background:var(--wrbg);color:var(--wr)}
-.stack{display:flex;height:24px;border-radius:12px;overflow:hidden;background:var(--off);margin:10px 0 8px}
-.seg{height:100%;min-width:2px;border-right:2px solid var(--card)}.seg:last-child{border-right:0}
-.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px}
-.chip i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:5px;vertical-align:baseline}
+.bar{height:14px;background:var(--off);border-radius:7px;overflow:hidden;margin:10px 0 4px}.bar>div{height:100%;background:var(--ok)}.bar.hi>div{background:var(--wr)}
 .spark{width:100%;height:46px;margin-top:10px;display:block}
 .sl{fill:none;stroke:var(--bt);stroke-width:2;vector-effect:non-scaling-stroke}
 .sg{stroke:var(--wr);stroke-width:1;stroke-dasharray:4 4;vector-effect:non-scaling-stroke;opacity:.7}
@@ -722,12 +777,16 @@ details{margin-top:18px;font-size:13px;color:var(--mut)}summary{cursor:pointer;f
 #det div,#oth div{padding:2px 0}
 #toast{position:fixed;right:14px;bottom:14px;max-width:440px;background:var(--card);border:1px solid var(--bd);border-left:4px solid var(--ok);border-radius:8px;padding:9px 13px;display:none;font-size:13px;box-shadow:0 2px 10px rgba(0,0,0,.25)}
 #toast.ng{border-left-color:var(--wr)}
+.tw{overflow-x:auto}.tb{width:100%;border-collapse:collapse;font-size:14px}.tb th{text-align:left;font-size:12px;color:var(--mut);font-weight:600;padding:4px 8px;white-space:nowrap}
+.tb td{padding:7px 8px;border-top:1px solid var(--bd);vertical-align:top}.bad{color:var(--wr);font-weight:600}.sub{font-size:12px;color:var(--mut);font-weight:400}
+.sh{font-size:13px;font-weight:600;color:var(--mut);margin:12px 0 2px}
 code{font-size:11px;color:var(--mut);word-break:break-all}
 </style></head><body><div class="wrap">
 <div class="hd"><h1>AIサーバー監視</h1><span class="mut" id="upd">読み込み中…</span></div>
 <div id="warn"></div>
 <h2>GPU / VRAM</h2><div class="card" id="gpu"></div>
 <h2>いま実行中</h2><div class="card" id="act"></div>
+<h2>スケジュールタスク（自動実行）</h2><div class="card" id="sch"></div>
 <div id="svc"></div>
 <details><summary id="dsum">モデル・状態の詳細</summary><div id="det"></div></details>
 <details><summary id="osum">登録外</summary><div id="oth"></div></details>
@@ -755,27 +814,35 @@ function renderGpu(d){
  const el=document.getElementById('gpu'),g=d.gpu;
  if(!g){el.replaceChildren($('div',{class:'mut'},'GPU情報を取得できません（nvidia-smiが見つかりません）'));return}
  const p=g.used/g.total*100,lv=p>90?'hi':p>75?'mid':'lo',lab=p>90?'逼迫':p>75?'高め':'余裕あり';
- const segs=[];
- d.services.forEach(v=>{if(v.running&&v.vram_mb>0)segs.push({n:v.name,mb:v.vram_mb,c:COL[v.id]||'#7d8794'})});
- d.others.forEach(v=>{if(v.vram_mb>0)segs.push({n:v.name,mb:v.vram_mb,c:'#7d8794'})});
- const oth=(d.gpu_other||[]).reduce((a,x)=>a+x.mem_mb,0);
- if(oth>0)segs.push({n:'他のアプリ',mb:oth,c:'#a7aeb8'});
- const rest=Math.max(0,g.used-segs.reduce((a,x)=>a+x.mb,0));
- if(rest>200)segs.push({n:'内訳不明（WSL・システム等）',mb:rest,c:'#cfd4db'});
  const kids=[
   $('div',{class:'gh'},$('span',{class:'big'},gb(g.used)+' / '+gb(g.total)+' GB'),$('span',{class:'pill '+lv},'VRAM '+p.toFixed(0)+'%　'+lab),$('span',{class:'mut'},g.name+'　GPU使用率 '+g.util+'%')),
-  $('div',{class:'stack'},...segs.map(s=>$('div',{class:'seg',style:'width:'+(s.mb/g.total*100)+'%;background:'+s.c,title:s.n+' '+gb(s.mb)+' GB'}))),
-  $('div',{class:'legend'},...segs.map(s=>$('span',{class:'chip'},$('i',{style:'background:'+s.c}),s.n+' '+gb(s.mb)+' GB')))];
- if((d.gpu_other||[]).length)kids.push($('div',{class:'mut',style:'margin-top:8px'},'VRAMを使っている他のアプリ: '+d.gpu_other.slice(0,5).map(x=>x.name+' '+gb(x.mem_mb)+'GB').join(' / ')));
+  $('div',{class:'bar'+(p>90?' hi':'')},$('div',{style:'width:'+p+'%'}))];
  if((d.vram_hist||[]).length>1){kids.push(spark(d.vram_hist,g.total));kids.push($('div',{class:'mut'},'VRAM使用量の推移（直近約10分・点線=90%）'))}
  el.replaceChildren(...kids)}
 function renderAct(d){
  const el=document.getElementById('act'),all=d.services.concat(d.others);
  const rows=all.filter(v=>v.busy).map(v=>$('div',{class:'arow'},$('span',{class:'badge on'},'実行中'),$('b',{},v.name),
   $('span',{class:'mut'},(v.model||'')?'モデル: '+v.model:''),$('div',{class:'atask'},v.task||'')));
+ const sr=(d.sched||[]).filter(t=>t.state==='Running').map(t=>$('div',{class:'arow'},$('span',{class:'badge on'},'スケジュール実行中'),$('b',{},t.name),$('span',{class:'mut'},t.action),$('div',{class:'atask'},'前回開始 '+(t.last||'-'))));
  const idle=d.services.filter(v=>v.running&&!v.busy&&!v.monitor_only);
- const kids=rows.length?rows:[$('div',{},'いま処理中のサーバーはありません')];
+ const kids=rows.concat(sr);if(!kids.length)kids.push($('div',{},'いま処理中のサーバー・スケジュールタスクはありません'));
  if(idle.length)kids.push($('div',{class:'mut idle'},'待機中: '+idle.map(v=>v.name+(slp(v)?'（スリープ）':'')).join(' ／ ')));
+ el.replaceChildren(...kids)}
+function renderSch(d){
+ const el=document.getElementById('sch'),kids=[];
+ if(!d.sched_ready)kids.push($('div',{class:'mut'},'Windowsタスクスケジューラを取得中…'));
+ else if(d.sched===null)kids.push($('div',{class:'mut'},'Windowsタスクスケジューラの情報を取得できません（Windows以外、またはPowerShellの実行に失敗）'));
+ else if(!d.sched.length)kids.push($('div',{class:'mut'},'対象のタスクがありません（環境変数 DASH_TASKS=タスク名,… で追加できます）'));
+ else{
+  const tb=$('table',{class:'tb'},$('tr',{},...['状態','タスク','次回','前回','前回の結果'].map(x=>$('th',{},x))));
+  d.sched.forEach(t=>{const st=t.state==='Running'?['実行中','on']:t.state==='Disabled'?['無効','off']:['待機','id'];
+   tb.append($('tr',{},$('td',{},$('span',{class:'badge '+st[1]},st[0])),$('td',{},$('b',{},t.name),$('div',{class:'sub'},t.action)),$('td',{},t.next||'-'),$('td',{},t.last||'-'),$('td',{class:t.bad&&t.state!=='Disabled'?'bad':''},t.result)))});
+  kids.push($('div',{class:'sh'},'Windows タスクスケジューラ'),$('div',{class:'tw'},tb))}
+ d.services.concat(d.others).filter(v=>(v.schedules||[]).length).forEach(v=>{
+  const tb=$('table',{class:'tb'},$('tr',{},...['ワークフロー','直近の実行','結果'].map(x=>$('th',{},x))));
+  v.schedules.forEach(w=>tb.append($('tr',{},$('td',{},$('b',{},w.name)),$('td',{},w.last||'-'),$('td',{class:w.status==='error'||w.status==='crashed'?'bad':''},w.status))));
+  kids.push($('div',{class:'sh'},v.name+'：定期実行ワークフロー'),$('div',{class:'tw'},tb))});
+ kids.push($('div',{class:'mut',style:'margin-top:10px'},'Hermesのcron（llama-qwythos-ensure 等）は、一覧の取得方法が未確認のため未対応です。'));
  el.replaceChildren(...kids)}
 function card(v,i,d){
  const run=v.running,sl=slp(v),pr=v.proc;
@@ -788,7 +855,7 @@ function card(v,i,d){
   const m=v.model||(sl?'':v.info_head)||'';
   c.append($('div',{class:'mdl'},m?'モデル: '+m:'モデル情報なし'));
   c.append($('div',{class:'tsk'},v.task||(sl?'モデル未ロード（次のリクエストで自動ロード）':'処理なし')));
-  c.append($('div',{class:'st'},$('span',{},'VRAM ',$('b',{},v.vram_mb>0?gb(v.vram_mb)+' GB':'-')),$('span',{},'GPU ',$('b',{},v.gpu_util?v.gpu_util+'%':'-')),$('span',{},'RAM ',$('b',{},pr?pr.mem_mb+' MB':'-'))))}
+  c.append($('div',{class:'st'},$('span',{},'GPU ',$('b',{},v.gpu_util?v.gpu_util+'%':'-')),$('span',{},'RAM ',$('b',{},pr?pr.mem_mb+' MB':'-'))))}
  const b=$('div',{class:'btns'});
  if(v.monitor_only){b.append($('span',{class:'mut'},'監視のみ'))}else{
   b.append($('button',{class:'go',disabled:(run||!v.can_start)?'':null,title:v.can_start?'':'起動コマンド未登録（一度起動して「起動コマンドを登録」）',onclick:()=>act('/api/start/'+v.id)},'起動'));
@@ -811,15 +878,18 @@ function renderDet(d){
  document.getElementById('oth').replaceChildren(...d.others.map(v=>$('div',{},v.name+'　'+(v.ports.length?':'+v.ports.join(','):'')+'　PID '+v.pid+(v.exposed?'　⚠外部公開':'')+(v.info_head?'　'+v.info_head:'')+'　',v.ports.length?$('button',{onclick:()=>{const n=prompt('管理に追加します。表示名',v.name);if(n!==null)act('/api/add',{pid:v.pid,port:v.ports[0],name:n})}},'管理に追加'):'')))}
 function render(d){
  document.getElementById('upd').textContent='更新 '+new Date(d.now*1000).toLocaleTimeString()+'（5秒ごとに自動更新）';
- document.getElementById('warn').replaceChildren(...d.warnings.map(x=>$('div',{class:'warn'},'⚠ '+x)));
+ const wr=d.warnings.slice(),bs=(d.sched||[]).filter(t=>t.bad&&t.state!=='Disabled').map(t=>t.name);
+ if(bs.length)wr.push('スケジュールタスクの前回結果が失敗: '+bs.join(' / '));
+ document.getElementById('warn').replaceChildren(...wr.map(x=>$('div',{class:'warn'},'⚠ '+x)));
  let k=0;COL={};d.services.forEach(v=>{if(v.running&&!v.monitor_only)COL[v.id]=PAL[k++%PAL.length]});
- renderGpu(d);renderAct(d);renderSvc(d);renderDet(d)}
+ renderGpu(d);renderAct(d);renderSch(d);renderSvc(d);renderDet(d)}
 async function load(){try{render(await api('/api/status'))}catch(e){document.getElementById('upd').textContent='取得失敗: '+e}}
 load();setInterval(load,5000);
 </script></body></html>"""
 
 if __name__ == "__main__":
     threading.Thread(target=gpu_proc_loop, daemon=True).start()
+    threading.Thread(target=sched_loop, daemon=True).start()
     srv = ThreadingHTTPServer((HOST, PORT), H)
     print("監視ダッシュボード起動: http://%s:%d/  (終了: Ctrl+C)" % (HOST, PORT))
     if "--open" in sys.argv:
