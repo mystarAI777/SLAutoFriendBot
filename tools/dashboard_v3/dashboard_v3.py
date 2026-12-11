@@ -734,155 +734,183 @@ class H(BaseHTTPRequestHandler):
 HTML = r"""<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>AIサーバー監視</title>
 <style>
-:root{--bg:#f3f5f8;--card:#fff;--fg:#1a1d21;--mut:#667085;--bd:#d9dee5;--ok:#168a4a;--okbg:#e3f5ea;--wr:#c24e0a;--wrbg:#fdeee3;--off:#eceff3;--bt:#2f6fed;--idbg:#e8effd}
-@media (prefers-color-scheme:dark){:root{--bg:#121417;--card:#1b1e23;--fg:#e8eaed;--mut:#9aa3af;--bd:#333943;--ok:#3ecf7c;--okbg:#17321f;--wr:#ff9a4d;--wrbg:#3a2412;--off:#262a31;--bt:#6c9bff;--idbg:#1d2740}}
+:root{--bg:#eef1f5;--card:#fff;--fg:#161a1f;--mut:#667085;--bd:#d6dce4;--ok:#14803f;--okbg:#dcf4e5;--wr:#c24e0a;--wrbg:#fdeee3;--off:#e9ecf1;--bt:#2f6fed;--idbg:#e3ecfd;--slbg:#fff3d1;--sl:#9a6700}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1114;--card:#1a1d22;--fg:#eceef1;--mut:#9aa3af;--bd:#323842;--ok:#46d67f;--okbg:#14301e;--wr:#ff9a4d;--wrbg:#3a2412;--off:#252930;--bt:#6c9bff;--idbg:#1c2640;--slbg:#3a3010;--sl:#f2c14e}}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 "Yu Gothic UI",Meiryo,sans-serif}
-.wrap{max-width:1240px;margin:0 auto;padding:14px 16px 40px}
-.hd{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:6px}
-h1{font-size:20px;margin:0}h2{font-size:14px;margin:22px 0 8px;color:var(--mut);font-weight:600;letter-spacing:.04em}
-.mut{color:var(--mut);font-size:13px}
-.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px 16px}
-.warn{background:var(--wrbg);border:1px solid var(--wr);color:var(--wr);border-radius:10px;padding:8px 12px;margin:10px 0;font-size:14px}
-.gh{display:flex;align-items:baseline;flex-wrap:wrap;gap:10px 16px}
-.big{font-size:30px;font-weight:700;letter-spacing:-.01em}
-.pill{font-size:13px;font-weight:600;border-radius:999px;padding:2px 12px}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 "Yu Gothic UI",Meiryo,sans-serif;overflow:hidden}
+.app{height:100vh;display:grid;grid-template-rows:auto auto minmax(0,1fr);gap:10px;padding:10px 14px}
+.top{display:flex;align-items:center;gap:10px 22px;flex-wrap:wrap}
+h1{font-size:19px;margin:0;white-space:nowrap}
+.cnt{display:flex;gap:6px}
+.pill{font-size:13px;font-weight:700;border-radius:999px;padding:3px 12px;white-space:nowrap}
+.pill.on{background:var(--okbg);color:var(--ok)}.pill.id{background:var(--idbg);color:var(--bt)}.pill.sl{background:var(--slbg);color:var(--sl)}
 .pill.lo{background:var(--okbg);color:var(--ok)}.pill.mid{background:var(--idbg);color:var(--bt)}.pill.hi{background:var(--wrbg);color:var(--wr)}
-.bar{height:14px;background:var(--off);border-radius:7px;overflow:hidden;margin:10px 0 4px}.bar>div{height:100%;background:var(--ok)}.bar.hi>div{background:var(--wr)}
-.spark{width:100%;height:46px;margin-top:10px;display:block}
+.vr{flex:1 1 420px;min-width:0;overflow:hidden;white-space:nowrap;display:flex;align-items:center;gap:10px;background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:8px 14px}
+.big{font-size:22px;font-weight:800;white-space:nowrap}
+.vbar{flex:1;min-width:40px;height:16px;background:var(--off);border-radius:8px;overflow:hidden}.vbar>div{height:100%;background:var(--ok);transition:width .6s}.vbar.hi>div{background:var(--wr)}.vbar.mid>div{background:var(--bt)}
+.spark{width:100px;height:34px;display:block;flex:none}
 .sl{fill:none;stroke:var(--bt);stroke-width:2;vector-effect:non-scaling-stroke}
 .sg{stroke:var(--wr);stroke-width:1;stroke-dasharray:4 4;vector-effect:non-scaling-stroke;opacity:.7}
-.arow{display:flex;flex-wrap:wrap;gap:2px 10px;align-items:baseline;padding:8px 0;border-bottom:1px solid var(--bd)}
-.arow .mut{word-break:break-all}
-.arow:last-of-type{border-bottom:0}
-.atask{width:100%;font-size:14px;padding-left:2px}
-.idle{margin-top:8px}
-.badge{font-size:12px;font-weight:600;border-radius:6px;padding:1px 9px;white-space:nowrap}
-.badge.on{background:var(--okbg);color:var(--ok)}.badge.id{background:var(--idbg);color:var(--bt)}
-.badge.sl{background:var(--wrbg);color:var(--wr)}.badge.off{background:var(--off);color:var(--mut)}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(310px,1fr));gap:12px}
-.sv{background:var(--card);border:1px solid var(--bd);border-left:6px solid var(--bt);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:5px}
-.sv.off{opacity:.62}
-.svh{display:flex;justify-content:space-between;align-items:center;gap:8px}
-.mdl{font-size:15px;font-weight:600;word-break:break-all}
-.tsk{font-size:14px}
-.st{display:flex;gap:16px;font-size:13px;color:var(--mut)}
-.st b{color:var(--fg)}
-.tag{font-size:11px;border:1px solid var(--wr);color:var(--wr);border-radius:4px;padding:0 5px;margin-left:6px}
-.btns{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}
-button{font:inherit;font-size:13px;border:1px solid var(--bd);background:var(--card);color:var(--fg);border-radius:8px;padding:4px 14px;cursor:pointer}
-button.go{border-color:var(--ok);color:var(--ok);font-weight:600}button.stop{border-color:var(--wr);color:var(--wr);font-weight:600}
+.nav{display:flex;gap:8px;margin-left:auto}
+button{font:inherit;font-size:14px;border:1px solid var(--bd);background:var(--card);color:var(--fg);border-radius:10px;padding:6px 14px;cursor:pointer}
+button:hover{border-color:var(--bt)}
+button.go{border-color:var(--ok);color:var(--ok);font-weight:700}button.stop{border-color:var(--wr);color:var(--wr);font-weight:700}
 button:disabled{opacity:.35;cursor:default}
-details{margin-top:18px;font-size:13px;color:var(--mut)}summary{cursor:pointer;font-size:14px}
-#det div,#oth div{padding:2px 0}
-#toast{position:fixed;right:14px;bottom:14px;max-width:440px;background:var(--card);border:1px solid var(--bd);border-left:4px solid var(--ok);border-radius:8px;padding:9px 13px;display:none;font-size:13px;box-shadow:0 2px 10px rgba(0,0,0,.25)}
+.warn{background:var(--wrbg);border:1px solid var(--wr);color:var(--wr);border-radius:10px;padding:5px 12px;font-size:14px}
+#warn:empty{display:none}
+.main{display:grid;grid-template-columns:minmax(0,2fr) minmax(300px,1fr);gap:12px;min-height:0}
+.pane{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;min-height:0}
+.ph{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px}
+.ph b{font-size:16px}.mut{color:var(--mut);font-size:13px}
+.tiles{flex:1;display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));grid-auto-rows:minmax(170px,320px);gap:12px;overflow:auto;min-height:0;padding:6px;align-content:start}
+.tile{position:relative;overflow:hidden;border:2px solid var(--bd);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:4px;cursor:pointer;background:var(--card)}
+.tile.busy{border-color:var(--ok);background:var(--okbg);animation:glow 1.8s ease-in-out infinite}
+.tile.idle{border-color:var(--bt);background:var(--idbg)}
+.tile.sleep{border-color:var(--sl);background:var(--slbg)}
+.th{display:flex;align-items:center;gap:8px}.th b{flex:1;font-size:clamp(15px,1.1vw,20px);line-height:1.25}
+.ic{font-size:clamp(26px,2.2vw,40px);line-height:1}
+.badge{font-size:12px;font-weight:700;border-radius:6px;padding:2px 10px;white-space:nowrap;background:var(--card)}
+.badge.on{color:var(--ok)}.badge.id{color:var(--bt)}.badge.sl{color:var(--sl)}.badge.off{color:var(--mut)}
+.tm{font-size:clamp(20px,1.9vw,34px);font-weight:800;line-height:1.25;word-break:break-all;margin-top:2px}
+.tt{font-size:clamp(15px,1.2vw,21px);flex:1}
+.tf{font-size:clamp(12px,.9vw,15px);color:var(--mut)}
+.runbar{position:absolute;left:0;right:0;bottom:0;height:5px;background:repeating-linear-gradient(90deg,var(--ok) 0 22px,transparent 22px 44px);background-size:44px 5px;animation:slide .9s linear infinite}
+@keyframes slide{to{background-position:44px 0}}
+@keyframes glow{50%{box-shadow:0 0 0 4px var(--okbg),0 0 18px 2px var(--ok)}}
+@media (prefers-reduced-motion:reduce){.tile.busy,.runbar,.srow.run{animation:none}}
+.empty{display:flex;align-items:center;justify-content:center;text-align:center;color:var(--mut);grid-column:1/-1;font-size:16px;white-space:pre-line}
+.srow{display:flex;gap:8px;align-items:center;padding:7px 8px;border-radius:10px;margin-bottom:6px;background:var(--off);font-size:14px}
+.srow b{flex:1;word-break:break-all}
+.srow.run{background:var(--okbg);animation:glow 1.8s ease-in-out infinite}.srow.bad{background:var(--wrbg);color:var(--wr)}
+.sh{font-size:12px;font-weight:700;color:var(--mut);margin:8px 0 5px;letter-spacing:.05em}
+.sched{flex:1;overflow:auto;min-height:0}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--mut);flex:none}.dot.on{background:var(--ok)}.dot.id{background:var(--bt)}.dot.sl{background:var(--sl)}
+dialog{width:min(940px,94vw);max-height:88vh;border:1px solid var(--bd);border-radius:14px;background:var(--card);color:var(--fg);padding:0}
+dialog::backdrop{background:rgba(0,0,0,.5)}
+.dh{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;border-bottom:1px solid var(--bd);position:sticky;top:0;background:var(--card)}
+.dh b{font-size:17px}.db{padding:12px 16px 18px;overflow:auto;max-height:calc(88vh - 56px)}
+.tb{width:100%;border-collapse:collapse;font-size:14px}.tb th{text-align:left;font-size:12px;color:var(--mut);padding:4px 8px;white-space:nowrap}
+.tb td{padding:8px;border-top:1px solid var(--bd);vertical-align:top}.bad{color:var(--wr);font-weight:700}.sub{font-size:12px;color:var(--mut)}
+.btns{display:flex;gap:6px;flex-wrap:wrap}
+code{font-size:12px;color:var(--mut);word-break:break-all}
+.kv div{padding:2px 0}
+#toast{position:fixed;right:14px;bottom:14px;max-width:440px;background:var(--card);border:1px solid var(--bd);border-left:4px solid var(--ok);border-radius:8px;padding:9px 13px;display:none;font-size:13px;box-shadow:0 2px 10px rgba(0,0,0,.3);z-index:9999}
 #toast.ng{border-left-color:var(--wr)}
-.tw{overflow-x:auto}.tb{width:100%;border-collapse:collapse;font-size:14px}.tb th{text-align:left;font-size:12px;color:var(--mut);font-weight:600;padding:4px 8px;white-space:nowrap}
-.tb td{padding:7px 8px;border-top:1px solid var(--bd);vertical-align:top}.bad{color:var(--wr);font-weight:600}.sub{font-size:12px;color:var(--mut);font-weight:400}
-.sh{font-size:13px;font-weight:600;color:var(--mut);margin:12px 0 2px}
-code{font-size:11px;color:var(--mut);word-break:break-all}
-</style></head><body><div class="wrap">
-<div class="hd"><h1>AIサーバー監視</h1><span class="mut" id="upd">読み込み中…</span></div>
+@media (max-width:900px){body{overflow:auto}.app{height:auto}.main{grid-template-columns:1fr}.tiles{overflow:visible}.nav{margin-left:0}}
+</style></head><body><div class="app">
+<div class="top"><h1>AIサーバー監視</h1><div class="cnt" id="cnt"></div>
+<div class="vr" id="gpu"></div>
+<div class="nav"><button onclick="openView('servers')">サーバー操作</button><button onclick="openView('sched')">スケジュール全件</button><button onclick="openView('misc')">詳細</button></div></div>
 <div id="warn"></div>
-<h2>GPU / VRAM</h2><div class="card" id="gpu"></div>
-<h2>いま実行中</h2><div class="card" id="act"></div>
-<h2>スケジュールタスク（自動実行）</h2><div class="card" id="sch"></div>
-<div id="svc"></div>
-<details><summary id="dsum">モデル・状態の詳細</summary><div id="det"></div></details>
-<details><summary id="osum">登録外</summary><div id="oth"></div></details>
-</div><div id="toast"></div>
+<div class="main">
+<div class="pane"><div class="ph"><b>動いているサーバー・モデル</b><span class="mut" id="upd"></span></div><div class="tiles" id="tiles"></div></div>
+<div class="pane"><div class="ph"><b>スケジュール</b><span class="mut" id="schn"></span></div><div class="sched" id="sch"></div></div>
+</div></div>
+<dialog id="dlg"><div class="dh"><b id="dt"></b><button onclick="dlg.close()">閉じる</button></div><div class="db" id="dbody"></div></dialog>
+<div id="toast"></div>
 <script>
 const $=(t,a={},...c)=>{const e=document.createElement(t);for(const k in a){if(a[k]==null)continue;if(k==='class')e.className=a[k];else if(k.startsWith('on'))e[k]=a[k];else e.setAttribute(k,a[k])}for(const x of c)e.append(x);return e};
 async function api(p,b){const r=await fetch(p,{method:b?'POST':'GET',headers:{'X-Dash':'1','Content-Type':'application/json'},body:b?JSON.stringify(b):undefined});return r.json()}
 function toast(m,ok){const t=document.getElementById('toast');t.textContent=m;t.className=ok?'':'ng';t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',6000)}
 async function act(p,b,ask){if(ask&&!confirm(ask))return;try{const r=await api(p,b||{});toast(r.msg,r.ok)}catch(e){toast('通信失敗: '+e,false)}setTimeout(load,1200);setTimeout(load,4000)}
 function up(now,s){if(!s)return'-';let d=Math.max(0,Math.floor(now-s));const h=Math.floor(d/3600),m=Math.floor(d%3600/60);return h?h+'時間'+m+'分':m?m+'分':d+'秒'}
-const PAL=['#2f6fed','#1a9d55','#d9822b','#8e44ad','#16a2b8','#d6336c','#b8a000','#5c7080'];
-const GROUPS=[['comfyui','画像生成（ComfyUI）'],['llm','ローカルAI（LLM）'],['tool','ツール・その他']];
 const gb=mb=>(mb/1024).toFixed(1);
-let COL={};
 const slp=v=>(v.info_head||'').startsWith('【スリープ中】');
-function spark(h,total){
- const ns='http://www.w3.org/2000/svg',W=240,H=46,s=document.createElementNS(ns,'svg');
+const stOf=v=>slp(v)?'sleep':v.busy?'busy':'idle';
+const ST={busy:['処理中','on'],idle:['待機中','id'],sleep:['スリープ中','sl'],off:['停止','off']};
+const dlg=document.getElementById('dlg');let VIEW=null,LAST=null;
+dlg.addEventListener('close',()=>{VIEW=null});
+function icon(v){const k=v.kind||'',g=v.group||'';return k==='comfyui'||g==='comfyui'?'🎨':k==='n8n'?'⚙️':k==='tts'?'🔊':(k==='llama'||k==='ollama'||g==='llm')?'🧠':'🖥️'}
+function rel(s){if(!s)return'-';const m=Math.round((new Date(s.replace(' ','T')).getTime()-Date.now())/60000);if(isNaN(m))return s;
+ return m<0?'まもなく':m<60?'あと'+m+'分':m<1440?'あと'+Math.floor(m/60)+'時間'+(m%60)+'分':s}
+function spark(h,total){const ns='http://www.w3.org/2000/svg',W=240,H=46,s=document.createElementNS(ns,'svg');
  s.setAttribute('viewBox','0 0 '+W+' '+H);s.setAttribute('preserveAspectRatio','none');s.setAttribute('class','spark');
  const g=document.createElementNS(ns,'line');g.setAttribute('x1',0);g.setAttribute('x2',W);g.setAttribute('y1',H*0.1);g.setAttribute('y2',H*0.1);g.setAttribute('class','sg');s.append(g);
- if(h.length>1){const l=document.createElementNS(ns,'polyline');
-  l.setAttribute('points',h.map((u,i)=>(i*W/(h.length-1)).toFixed(1)+','+(H-2-Math.min(1,u/total)*(H-4)).toFixed(1)).join(' '));
-  l.setAttribute('class','sl');s.append(l)}
+ if(h.length>1){const l=document.createElementNS(ns,'polyline');l.setAttribute('points',h.map((u,i)=>(i*W/(h.length-1)).toFixed(1)+','+(H-2-Math.min(1,u/total)*(H-4)).toFixed(1)).join(' '));l.setAttribute('class','sl');s.append(l)}
  return s}
-function renderGpu(d){
- const el=document.getElementById('gpu'),g=d.gpu;
- if(!g){el.replaceChildren($('div',{class:'mut'},'GPU情報を取得できません（nvidia-smiが見つかりません）'));return}
+function shown(d){return d.services.filter(v=>v.running&&!v.monitor_only).concat(d.others.filter(v=>v.kind))}
+function renderTop(d){
+ const g=d.gpu,el=document.getElementById('gpu'),sh=shown(d);
+ const n=k=>sh.filter(v=>stOf(v)===k).length;
+ document.getElementById('cnt').replaceChildren($('span',{class:'pill on'},'処理中 '+n('busy')),$('span',{class:'pill id'},'待機 '+n('idle')),$('span',{class:'pill sl'},'スリープ '+n('sleep')));
+ if(!g){el.replaceChildren($('span',{class:'mut'},'GPU情報なし（nvidia-smiが見つかりません）'));return}
  const p=g.used/g.total*100,lv=p>90?'hi':p>75?'mid':'lo',lab=p>90?'逼迫':p>75?'高め':'余裕あり';
- const kids=[
-  $('div',{class:'gh'},$('span',{class:'big'},gb(g.used)+' / '+gb(g.total)+' GB'),$('span',{class:'pill '+lv},'VRAM '+p.toFixed(0)+'%　'+lab),$('span',{class:'mut'},g.name+'　GPU使用率 '+g.util+'%')),
-  $('div',{class:'bar'+(p>90?' hi':'')},$('div',{style:'width:'+p+'%'}))];
- if((d.vram_hist||[]).length>1){kids.push(spark(d.vram_hist,g.total));kids.push($('div',{class:'mut'},'VRAM使用量の推移（直近約10分・点線=90%）'))}
- el.replaceChildren(...kids)}
-function renderAct(d){
- const el=document.getElementById('act'),all=d.services.concat(d.others);
- const rows=all.filter(v=>v.busy).map(v=>$('div',{class:'arow'},$('span',{class:'badge on'},'実行中'),$('b',{},v.name),
-  $('span',{class:'mut'},(v.model||'')?'モデル: '+v.model:''),$('div',{class:'atask'},v.task||'')));
- const sr=(d.sched||[]).filter(t=>t.state==='Running').map(t=>$('div',{class:'arow'},$('span',{class:'badge on'},'スケジュール実行中'),$('b',{},t.name),$('span',{class:'mut'},t.action),$('div',{class:'atask'},'前回開始 '+(t.last||'-'))));
- const idle=d.services.filter(v=>v.running&&!v.busy&&!v.monitor_only);
- const kids=rows.concat(sr);if(!kids.length)kids.push($('div',{},'いま処理中のサーバー・スケジュールタスクはありません'));
- if(idle.length)kids.push($('div',{class:'mut idle'},'待機中: '+idle.map(v=>v.name+(slp(v)?'（スリープ）':'')).join(' ／ ')));
- el.replaceChildren(...kids)}
-function renderSch(d){
- const el=document.getElementById('sch'),kids=[];
- if(!d.sched_ready)kids.push($('div',{class:'mut'},'Windowsタスクスケジューラを取得中…'));
- else if(d.sched===null)kids.push($('div',{class:'mut'},'Windowsタスクスケジューラの情報を取得できません（Windows以外、またはPowerShellの実行に失敗）'));
- else if(!d.sched.length)kids.push($('div',{class:'mut'},'対象のタスクがありません（環境変数 DASH_TASKS=タスク名,… で追加できます）'));
- else{
-  const tb=$('table',{class:'tb'},$('tr',{},...['状態','タスク','次回','前回','前回の結果'].map(x=>$('th',{},x))));
-  d.sched.forEach(t=>{const st=t.state==='Running'?['実行中','on']:t.state==='Disabled'?['無効','off']:['待機','id'];
-   tb.append($('tr',{},$('td',{},$('span',{class:'badge '+st[1]},st[0])),$('td',{},$('b',{},t.name),$('div',{class:'sub'},t.action)),$('td',{},t.next||'-'),$('td',{},t.last||'-'),$('td',{class:t.bad&&t.state!=='Disabled'?'bad':''},t.result)))});
-  kids.push($('div',{class:'sh'},'Windows タスクスケジューラ'),$('div',{class:'tw'},tb))}
- d.services.concat(d.others).filter(v=>(v.schedules||[]).length).forEach(v=>{
-  const tb=$('table',{class:'tb'},$('tr',{},...['ワークフロー','直近の実行','結果'].map(x=>$('th',{},x))));
-  v.schedules.forEach(w=>tb.append($('tr',{},$('td',{},$('b',{},w.name)),$('td',{},w.last||'-'),$('td',{class:w.status==='error'||w.status==='crashed'?'bad':''},w.status))));
-  kids.push($('div',{class:'sh'},v.name+'：定期実行ワークフロー'),$('div',{class:'tw'},tb))});
- kids.push($('div',{class:'mut',style:'margin-top:10px'},'Hermesのcron（llama-qwythos-ensure 等）は、一覧の取得方法が未確認のため未対応です。'));
- el.replaceChildren(...kids)}
-function card(v,i,d){
- const run=v.running,sl=slp(v),pr=v.proc;
- const st=!run?['停止','off']:sl?['スリープ中','sl']:v.busy?['処理中','on']:['待機中','id'];
- const nm=$('b',{},v.name);if(v.exposed)nm.append($('span',{class:'tag'},'外部公開'));if(v.heavy)nm.append($('span',{class:'tag'},'大型'));
- const c=$('div',{class:'sv'+(run?'':' off'),style:'border-left-color:'+(COL[v.id]||'var(--bd)')});
- c.append($('div',{class:'svh'},nm,$('span',{class:'badge '+st[1]},st[0])));
- c.append($('div',{class:'mut'},':'+(v.port||'-')+(v.pid?'　PID '+v.pid:'')+(pr?'　稼働 '+up(d.now,pr.started):'')));
- if(run&&!v.monitor_only){
-  const m=v.model||(sl?'':v.info_head)||'';
-  c.append($('div',{class:'mdl'},m?'モデル: '+m:'モデル情報なし'));
-  c.append($('div',{class:'tsk'},v.task||(sl?'モデル未ロード（次のリクエストで自動ロード）':'処理なし')));
-  c.append($('div',{class:'st'},$('span',{},'GPU ',$('b',{},v.gpu_util?v.gpu_util+'%':'-')),$('span',{},'RAM ',$('b',{},pr?pr.mem_mb+' MB':'-'))))}
- const b=$('div',{class:'btns'});
- if(v.monitor_only){b.append($('span',{class:'mut'},'監視のみ'))}else{
-  b.append($('button',{class:'go',disabled:(run||!v.can_start)?'':null,title:v.can_start?'':'起動コマンド未登録（一度起動して「起動コマンドを登録」）',onclick:()=>act('/api/start/'+v.id)},'起動'));
-  b.append($('button',{class:'stop',disabled:run?null:'',onclick:()=>act('/api/stop/'+v.id,{},v.name+' を停止します。よろしいですか？'+(v.kind==='llama'?'\n（自動復帰ジョブにより、数分〜夜間に再起動される場合があります）':''))},'停止'));
-  if(run&&!v.verified)b.append($('button',{onclick:()=>act('/api/learn/'+v.id,{},'現在の起動コマンドを「起動」ボタン用に登録します。よろしいですか？')},'起動コマンドを登録'));
-  if(!run&&!v.can_start)b.append($('span',{class:'mut'},'起動コマンド未登録'))}
- c.append(b);return c}
-function renderSvc(d){
- const el=document.getElementById('svc'),kids=[];
- GROUPS.forEach(([g,title])=>{
-  const list=d.services.map((v,i)=>[v,i]).filter(([v])=>(GROUPS.some(x=>x[0]===v.group)?v.group:'tool')===g);
-  if(!list.length)return;
-  kids.push($('h2',{},title),$('div',{class:'grid'},...list.map(([v,i])=>card(v,i,d))))});
- el.replaceChildren(...kids)}
-function renderDet(d){
- const dt=document.getElementById('det');dt.replaceChildren();
- d.services.concat(d.others).filter(v=>v.info&&v.info.length).forEach(v=>dt.append($('div',{},$('b',{style:'color:var(--fg)'},v.name),...v.info.map(x=>$('div',{},'　'+x)))));
- (d.docker||[]).forEach(c=>dt.append($('div',{},'Docker: '+(c.Names||'')+'　'+(c.Image||'')+'　'+(c.Ports||'')+'　'+(c.Status||''))));
- document.getElementById('osum').textContent='登録外 '+d.others.length+'件';
- document.getElementById('oth').replaceChildren(...d.others.map(v=>$('div',{},v.name+'　'+(v.ports.length?':'+v.ports.join(','):'')+'　PID '+v.pid+(v.exposed?'　⚠外部公開':'')+(v.info_head?'　'+v.info_head:'')+'　',v.ports.length?$('button',{onclick:()=>{const n=prompt('管理に追加します。表示名',v.name);if(n!==null)act('/api/add',{pid:v.pid,port:v.ports[0],name:n})}},'管理に追加'):'')))}
-function render(d){
- document.getElementById('upd').textContent='更新 '+new Date(d.now*1000).toLocaleTimeString()+'（5秒ごとに自動更新）';
- const wr=d.warnings.slice(),bs=(d.sched||[]).filter(t=>t.bad&&t.state!=='Disabled').map(t=>t.name);
+ el.replaceChildren($('span',{class:'mut'},'VRAM'),$('span',{class:'big'},gb(g.used)+' / '+gb(g.total)+' GB'),$('span',{class:'pill '+lv},p.toFixed(0)+'% '+lab),
+  $('div',{class:'vbar '+lv},$('div',{style:'width:'+p+'%'})),$('span',{class:'mut'},'GPU '+g.util+'%'),
+  ...((d.vram_hist||[]).length>1?[spark(d.vram_hist,g.total)]:[]))}
+function tile(v){
+ const s=stOf(v),sl=s==='sleep',m=v.model||(v.info_head||'').replace('【スリープ中】','')||'モデル情報なし';
+ const t=$('div',{class:'tile '+s,tabindex:'0',title:'クリックで詳細',onclick:()=>openView('one',v.id||('pid'+v.pid))},
+  $('div',{class:'th'},$('span',{class:'ic'},icon(v)),$('b',{},v.name),$('span',{class:'badge '+ST[s][1]},ST[s][0])),
+  $('div',{class:'tm'},m),
+  $('div',{class:'tt'},v.task||(sl?'モデル未ロード（次のリクエストで自動ロード）':'処理なし')),
+  $('div',{class:'tf'},':'+(v.port||(v.ports&&v.ports[0])||'-')+(v.gpu_util?'　GPU '+v.gpu_util+'%':'')+(v.proc?'　稼働 '+up(LAST.now,v.proc.started):'')));
+ if(s==='busy')t.append($('div',{class:'runbar'}));return t}
+function renderTiles(d){
+ const o={busy:0,idle:1,sleep:2},sh=shown(d).sort((a,b)=>o[stOf(a)]-o[stOf(b)]);
+ document.getElementById('upd').textContent='更新 '+new Date(d.now*1000).toLocaleTimeString();
+ document.getElementById('tiles').replaceChildren(...(sh.length?sh.map(tile):[$('div',{class:'empty'},'動いているサーバーはありません\n「サーバー操作」から起動できます')]))}
+function renderSched(d){
+ const el=document.getElementById('sch'),k=[],S=d.sched||[];
+ if(!d.sched_ready){el.replaceChildren($('div',{class:'mut'},'取得中…'));return}
+ if(d.sched===null){el.replaceChildren($('div',{class:'mut'},'Windowsタスクスケジューラを取得できません（Windows以外、またはPowerShell失敗）'));return}
+ const run=S.filter(t=>t.state==='Running'),bad=S.filter(t=>t.bad&&t.state!=='Disabled'&&t.state!=='Running');
+ const nx=S.filter(t=>t.state!=='Running'&&t.state!=='Disabled'&&t.next).sort((a,b)=>a.next<b.next?-1:1).slice(0,5);
+ document.getElementById('schn').textContent='実行中 '+run.length+' ／ 失敗 '+bad.length;
+ if(run.length){k.push($('div',{class:'sh'},'実行中'));run.forEach(t=>k.push($('div',{class:'srow run'},$('span',{class:'dot on'}),$('b',{},t.name),$('span',{class:'mut'},'前回開始 '+(t.last.slice(11)||'-')))))}
+ if(bad.length){k.push($('div',{class:'sh'},'前回失敗'));bad.forEach(t=>k.push($('div',{class:'srow bad'},$('b',{},t.name),$('span',{},t.result))))}
+ k.push($('div',{class:'sh'},'次に動く'));
+ if(nx.length)nx.forEach(t=>k.push($('div',{class:'srow'},$('span',{class:'dot id'}),$('b',{},t.name),$('span',{},rel(t.next)))));else k.push($('div',{class:'mut'},'予定なし'));
+ d.services.concat(d.others).filter(v=>(v.schedules||[]).length).forEach(v=>{k.push($('div',{class:'sh'},v.name+' 定期実行'));
+  v.schedules.forEach(w=>k.push($('div',{class:'srow'+(w.status==='error'||w.status==='crashed'?' bad':'')},$('b',{},w.name),$('span',{},w.status))))});
+ el.replaceChildren(...k)}
+function btns(v){const run=v.running,b=$('div',{class:'btns'});
+ if(v.monitor_only){b.append($('span',{class:'mut'},'監視のみ'));return b}
+ if(v.id===undefined){if(v.ports&&v.ports.length)b.append($('button',{onclick:()=>{const n=prompt('管理に追加します。表示名',v.name);if(n!==null)act('/api/add',{pid:v.pid,port:v.ports[0],name:n})}},'管理に追加'));return b}
+ b.append($('button',{class:'go',disabled:(run||!v.can_start)?'':null,title:v.can_start?'':'起動コマンド未登録（一度起動して「起動コマンドを登録」）',onclick:()=>act('/api/start/'+v.id)},'起動'));
+ b.append($('button',{class:'stop',disabled:run?null:'',onclick:()=>act('/api/stop/'+v.id,{},v.name+' を停止します。よろしいですか？'+(v.kind==='llama'?'\n（自動復帰ジョブにより、数分〜夜間に再起動される場合があります）':''))},'停止'));
+ if(run&&!v.verified)b.append($('button',{onclick:()=>act('/api/learn/'+v.id,{},'現在の起動コマンドを「起動」ボタン用に登録します。よろしいですか？')},'起動コマンドを登録'));
+ if(!run&&!v.can_start)b.append($('span',{class:'mut'},'起動コマンド未登録'));return b}
+function viewServers(d){const tb=$('table',{class:'tb'},$('tr',{},...['状態','サーバー','モデル','操作'].map(x=>$('th',{},x))));
+ d.services.forEach(v=>{const s=v.running?(v.monitor_only?['稼働','id']:ST[stOf(v)]):ST.off;
+  tb.append($('tr',{},$('td',{},$('span',{class:'badge '+s[1],style:'border:1px solid var(--bd)'},s[0])),$('td',{},$('b',{},v.name),$('div',{class:'sub'},':'+(v.port||'-'))),$('td',{},v.running?(v.model||v.info_head||'-'):'-'),$('td',{},btns(v))))});
+ return [tb]}
+function viewSched(d){const S=d.sched||[],k=[];
+ if(!d.sched_ready)return[$('div',{class:'mut'},'取得中…')];
+ if(d.sched===null)return[$('div',{class:'mut'},'Windowsタスクスケジューラを取得できません')];
+ const tb=$('table',{class:'tb'},$('tr',{},...['状態','タスク','次回','前回','前回の結果'].map(x=>$('th',{},x))));
+ S.forEach(t=>{const st=t.state==='Running'?['実行中','on']:t.state==='Disabled'?['無効','off']:['待機','id'];
+  tb.append($('tr',{},$('td',{},$('span',{class:'badge '+st[1],style:'border:1px solid var(--bd)'},st[0])),$('td',{},$('b',{},t.name),$('div',{class:'sub'},t.action)),$('td',{},t.next||'-'),$('td',{},t.last||'-'),$('td',{class:t.bad&&t.state!=='Disabled'?'bad':''},t.result)))});
+ k.push(tb);
+ d.services.concat(d.others).filter(v=>(v.schedules||[]).length).forEach(v=>{const t2=$('table',{class:'tb'},$('tr',{},...['ワークフロー','直近の実行','結果'].map(x=>$('th',{},x))));
+  v.schedules.forEach(w=>t2.append($('tr',{},$('td',{},$('b',{},w.name)),$('td',{},w.last||'-'),$('td',{class:w.status==='error'||w.status==='crashed'?'bad':''},w.status))));
+  k.push($('div',{class:'sh'},v.name+'：定期実行ワークフロー'),t2)});
+ k.push($('div',{class:'mut',style:'margin-top:10px'},'Hermesのcron（llama-qwythos-ensure 等）は、一覧の取得方法が未確認のため未対応です。'));return k}
+function viewMisc(d){const k=[];
+ k.push($('div',{class:'sh'},'モデル・状態の詳細'));
+ d.services.concat(d.others).filter(v=>v.info&&v.info.length).forEach(v=>k.push($('div',{class:'kv'},$('b',{},v.name),...v.info.map(x=>$('div',{},'　'+x)))));
+ k.push($('div',{class:'sh'},'登録外で動いているもの（'+d.others.length+'件）'));
+ d.others.forEach(v=>k.push($('div',{class:'srow'},$('b',{},v.name+(v.ports.length?'　:'+v.ports.join(','):'')+'　PID '+v.pid+(v.exposed?'　⚠外部公開':'')),btns(v))));
+ k.push($('div',{class:'sh'},'Docker'));
+ const dk=d.docker||[];if(!dk.length)k.push($('div',{class:'mut'},'コンテナなし（またはDocker未導入）'));
+ dk.forEach(c=>k.push($('div',{},(c.Names||'')+'　'+(c.Image||'')+'　'+(c.Ports||'')+'　'+(c.Status||''))));return k}
+function viewOne(d){const v=d.services.concat(d.others).find(x=>(x.id||('pid'+x.pid))===VIEW.id);
+ if(!v)return[$('div',{class:'mut'},'見つかりません（停止した可能性があります）')];
+ const k=[$('div',{class:'kv'},$('div',{},'ポート: '+(v.port||(v.ports||[]).join(',')||'-')+'　PID: '+(v.pid||'-')+(v.proc?'　稼働: '+up(d.now,v.proc.started)+'　メモリ: '+v.proc.mem_mb+'MB':'')),
+  $('div',{},'モデル: '+(v.model||v.info_head||'-')),$('div',{},'処理: '+(v.task||'なし')),(v.note?$('div',{class:'mut'},v.note):''),
+  (v.proc&&v.proc.cmd&&v.proc.cmd.length?$('div',{},$('code',{},v.proc.cmd.join(' ').slice(0,300))):''))];
+ if(v.info&&v.info.length){k.push($('div',{class:'sh'},'詳細'));v.info.forEach(x=>k.push($('div',{},x)))}
+ k.push($('div',{class:'sh'},'操作'),btns(v));return k}
+const TITLES={servers:'サーバー操作（起動・停止）',sched:'スケジュールタスク 全件',misc:'詳細・登録外・Docker',one:'サーバー詳細'};
+function paintDlg(d){if(!VIEW||!dlg.open)return;document.getElementById('dt').textContent=TITLES[VIEW.t];
+ document.getElementById('dbody').replaceChildren(...({servers:viewServers,sched:viewSched,misc:viewMisc,one:viewOne})[VIEW.t](d))}
+function openView(t,id){VIEW={t,id};if(!dlg.open)dlg.showModal();paintDlg(LAST)}
+function render(d){LAST=d;
+ const wr=d.warnings.slice(),bs=(d.sched||[]).filter(t=>t.bad&&t.state!=='Disabled'&&t.state!=='Running').map(t=>t.name);
  if(bs.length)wr.push('スケジュールタスクの前回結果が失敗: '+bs.join(' / '));
  document.getElementById('warn').replaceChildren(...wr.map(x=>$('div',{class:'warn'},'⚠ '+x)));
- let k=0;COL={};d.services.forEach(v=>{if(v.running&&!v.monitor_only)COL[v.id]=PAL[k++%PAL.length]});
- renderGpu(d);renderAct(d);renderSch(d);renderSvc(d);renderDet(d)}
+ renderTop(d);renderTiles(d);renderSched(d);paintDlg(d)}
 async function load(){try{render(await api('/api/status'))}catch(e){document.getElementById('upd').textContent='取得失敗: '+e}}
 load();setInterval(load,5000);
 </script></body></html>"""
