@@ -760,6 +760,27 @@ def op_add(pid, port, name):
     return True, "管理対象に追加しました"
 
 
+def open_gadget(url, w=290, h=620):
+    # 小窓(アプリ表示)を画面右端に開く。Edge/Chromeが無ければ通常のブラウザで開く
+    try:
+        if IS_WIN:
+            cand = [os.path.join(os.environ.get(v, ""), r"Microsoft\Edge\Application\msedge.exe") for v in ("ProgramFiles(x86)", "ProgramFiles")]
+            cand += [os.path.join(os.environ.get(v, ""), r"Google\Chrome\Application\chrome.exe") for v in ("ProgramFiles", "ProgramFiles(x86)", "LocalAppData")]
+            exe = next((c for c in cand if c and os.path.isfile(c)), None)
+            if exe:
+                try:
+                    import ctypes
+                    sw = ctypes.windll.user32.GetSystemMetrics(0)
+                except Exception:
+                    sw = 1920
+                subprocess.Popen([exe, "--app=" + url, "--window-size=%d,%d" % (w, h),
+                                  "--window-position=%d,40" % max(0, sw - w - 12)], creationflags=NOWIN)
+                return
+    except Exception:
+        pass
+    webbrowser.open(url)
+
+
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
@@ -780,6 +801,8 @@ class H(BaseHTTPRequestHandler):
         if not self._host_ok():
             return self._send(403, {"error": "host"})
         if self.path == "/":
+            return self._send(200, GADGET.encode("utf-8"), "text/html; charset=utf-8")
+        if self.path == "/full":
             return self._send(200, HTML.encode("utf-8"), "text/html; charset=utf-8")
         if self.path == "/api/status":
             try:
@@ -807,6 +830,133 @@ class H(BaseHTTPRequestHandler):
         except Exception as e:
             self._send(500, {"ok": False, "msg": "エラー: %s" % e})
 
+
+GADGET = r"""<!doctype html><html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>AI監視</title>
+<style>
+:root{--bg:#14171c;--card:#1e232b;--fg:#e9ecf1;--mut:#8f9aa8;--bd:#2d343f;--b:#3b9bff;--y:#f5b301;--r:#ff4d4d;--g:#6b7280}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--fg);font:13px/1.35 "Yu Gothic UI",Meiryo,sans-serif;overflow-x:hidden}
+body{padding:6px;scrollbar-width:thin}
+#hd{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:6px 9px;cursor:pointer;user-select:none;position:sticky;top:0;z-index:5}
+.h1{display:flex;align-items:center;gap:8px}
+.h1 b{font-size:14px;flex:1}
+.cn{display:flex;align-items:center;gap:3px;font-weight:700;margin-left:4px}
+.arrow{color:var(--mut);font-size:11px}
+.full{color:var(--mut);text-decoration:none;font-size:14px;padding:0 2px}.full:hover{color:var(--fg)}
+.vb{display:flex;align-items:center;gap:6px;margin-top:5px;font-size:11px;color:var(--mut)}
+.bar{flex:1;height:6px;background:var(--bd);border-radius:3px;overflow:hidden}.bar>div{height:100%;background:var(--b);transition:width .6s}.bar.mid>div{background:var(--y)}.bar.hi>div{background:var(--r)}
+#body{margin-top:6px}
+.sec{font-size:11px;font-weight:700;color:var(--mut);margin:8px 2px 3px;letter-spacing:.06em}
+.row{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:5px 8px;margin-bottom:4px;cursor:pointer}
+.row:hover{border-color:var(--mut)}
+.r1{display:flex;align-items:center;gap:7px}
+.r1 .nm{flex:1;min-width:0;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.r1 .st{font-size:11px;color:var(--mut);white-space:nowrap}
+.r2{margin:1px 0 0 19px;font-size:11.5px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.r2.bad{color:var(--r);white-space:normal}
+.row.off .nm{color:var(--mut)}
+.lamp{width:12px;height:12px;border-radius:50%;flex:none;background:var(--g);box-shadow:inset 0 -2px 3px rgba(0,0,0,.35)}
+.lamp.b{background:var(--b);box-shadow:0 0 6px 1px rgba(59,155,255,.6)}
+.lamp.y{background:var(--y);box-shadow:0 0 6px 1px rgba(245,179,1,.55)}
+.lamp.r{background:var(--r);box-shadow:0 0 6px 1px rgba(255,77,77,.6)}
+.lamp.g{background:var(--g)}
+.lamp.blink{animation:bl 1s ease-in-out infinite}
+@keyframes bl{50%{opacity:.25}}
+@media (prefers-reduced-motion:reduce){.lamp.blink{animation:none}}
+.dt{margin:4px 0 2px 19px;font-size:11.5px;color:var(--fg);border-top:1px dashed var(--bd);padding-top:4px}
+.dt div{padding:1px 0;overflow-wrap:anywhere}
+.btns{display:flex;gap:5px;margin-top:4px;flex-wrap:wrap}
+button{font:inherit;font-size:12px;border:1px solid var(--bd);background:var(--bg);color:var(--fg);border-radius:6px;padding:3px 10px;cursor:pointer}
+button.go{border-color:var(--b);color:var(--b)}button.stop{border-color:var(--r);color:var(--r)}
+button:disabled{opacity:.35;cursor:default}
+.warn{background:#3a1d1d;border:1px solid var(--r);color:#ffb3b3;border-radius:8px;padding:3px 8px;margin-bottom:4px;font-size:11.5px}
+.mut{color:var(--mut);font-size:12px;padding:2px 4px}
+.lg{display:flex;gap:8px;flex-wrap:wrap;font-size:10.5px;color:var(--mut);margin:8px 2px 2px}
+.lg span{display:flex;align-items:center;gap:3px}.lg .lamp{width:8px;height:8px;box-shadow:none}
+#toast{position:fixed;left:6px;right:6px;bottom:6px;background:var(--card);border:1px solid var(--bd);border-left:4px solid var(--b);border-radius:8px;padding:6px 9px;display:none;font-size:12px;z-index:9}
+#toast.ng{border-left-color:var(--r)}
+</style></head><body>
+<div id="hd" title="クリックで表示／非表示"></div>
+<div id="body"></div>
+<div id="toast"></div>
+<script>
+const $=(t,a={},...c)=>{const e=document.createElement(t);for(const k in a){if(a[k]==null)continue;if(k==='class')e.className=a[k];else if(k.startsWith('on'))e[k]=a[k];else e.setAttribute(k,a[k])}for(const x of c)e.append(x);return e};
+async function api(p,b){const r=await fetch(p,{method:b?'POST':'GET',headers:{'X-Dash':'1','Content-Type':'application/json'},body:b?JSON.stringify(b):undefined});return r.json()}
+function toast(m,ok){const t=document.getElementById('toast');t.textContent=m;t.className=ok?'':'ng';t.style.display='block';clearTimeout(t._h);t._h=setTimeout(()=>t.style.display='none',6000)}
+async function act(p,b,ask){if(ask&&!confirm(ask))return;try{const r=await api(p,b||{});toast(r.msg,r.ok)}catch(e){toast('通信失敗: '+e,false)}setTimeout(load,1200);setTimeout(load,4000)}
+function up(now,s){if(!s)return'-';let d=Math.max(0,Math.floor(now-s));const h=Math.floor(d/3600),m=Math.floor(d%3600/60);return h?h+'時間'+m+'分':m?m+'分':d+'秒'}
+const gb=mb=>(mb/1024).toFixed(1);
+const slp=v=>(v.info_head||'').startsWith('【スリープ中】');
+const stOf=v=>slp(v)?'sleep':v.busy?'busy':'idle';
+function rel(s){if(!s)return'-';const m=Math.round((new Date(s.replace(' ','T')).getTime()-Date.now())/60000);if(isNaN(m))return s;
+ return m<0?'まもなく':m<60?'あと'+m+'分':m<1440?'あと'+Math.floor(m/60)+'時間'+(m%60)+'分':s.slice(5)}
+let LAST=null,OPEN=new Set(),COL=false;
+try{COL=localStorage.getItem('gad_col')==='1'}catch(e){}
+const lamp=(c,bl)=>$('span',{class:'lamp '+c+(bl?' blink':'')});
+const LAMP={busy:['b',1,'処理中'],idle:['b',0,'待機'],sleep:['y',0,'スリープ'],off:['r',0,'停止']};
+const ORD={busy:0,idle:1,sleep:2,off:3};
+function srvList(d){
+ const a=d.services.filter(v=>v.running||!v.monitor_only).map(v=>({v,s:v.running?stOf(v):'off',key:v.id}));
+ d.others.filter(v=>v.kind).forEach(v=>a.push({v,s:stOf(v),key:'pid'+v.pid}));
+ return a.sort((x,y)=>ORD[x.s]-ORD[y.s])}
+function schedList(d){
+ const a=[];
+ (d.sched||[]).forEach(t=>{let c='b',bl=0,tx=rel(t.next),sh=t.next?'次回 '+t.next:'';
+  if(t.state==='Running'){bl=1;tx='実行中'}
+  else if(t.state==='Disabled'){c='g';tx='無効'}
+  else if(t.bad){const od=(t.result||'').startsWith('遅延');c=od?'y':'r';tx=od?'遅延':'失敗'}
+  a.push({key:'s:'+t.name,name:t.name,c,bl,tx,sub:(t.bad&&t.state!=='Disabled')?t.result:'',rank:t.state==='Running'?0:(t.bad&&t.state!=='Disabled')?1:t.state==='Disabled'?3:2,next:t.next||'~',
+   det:['前回: '+(t.last||'-')+'　次回: '+(t.next||'-'),'結果: '+t.result,t.action||'']})});
+ d.services.concat(d.others).filter(v=>(v.schedules||[]).length).forEach(v=>v.schedules.forEach(w=>{
+  const er=w.status==='error'||w.status==='crashed',rn=w.status==='running';
+  a.push({key:'w:'+v.name+w.name,name:v.name+': '+w.name,c:er?'r':'b',bl:rn?1:0,tx:er?'失敗':rn?'実行中':'定期',sub:er?'直近の実行が '+w.status:'',rank:rn?0:er?1:2,next:'~',det:['直近の実行: '+(w.last||'-'),'結果: '+w.status]})}));
+ return a.sort((x,y)=>x.rank-y.rank||(x.next<y.next?-1:x.next>y.next?1:0))}
+function btns(v){const run=v.running,b=$('div',{class:'btns'});
+ if(v.monitor_only||v.id===undefined){b.append($('span',{class:'mut'},v.monitor_only?'監視のみ':'登録外'));return b}
+ b.append($('button',{class:'go',disabled:(run||!v.can_start)?'':null,title:v.can_start?'':'起動コマンド未登録',onclick:e=>{e.stopPropagation();act('/api/start/'+v.id)}},'起動'));
+ b.append($('button',{class:'stop',disabled:run?null:'',onclick:e=>{e.stopPropagation();act('/api/stop/'+v.id,{},v.name+' を停止します。よろしいですか？'+(v.kind==='llama'?'\n（自動復帰ジョブにより再起動される場合があります）':''))}},'停止'));
+ if(run&&!v.verified)b.append($('button',{onclick:e=>{e.stopPropagation();act('/api/learn/'+v.id,{},'現在の起動コマンドを「起動」ボタン用に登録します。よろしいですか？')}},'コマンド登録'));
+ if(!run&&!v.can_start)b.append($('span',{class:'mut'},'起動コマンド未登録'));return b}
+function row(key,lm,name,st,sub,subBad,title,detail){
+ const r=$('div',{class:'row'+(lm==='r'&&!subBad?' off':''),title:title||'クリックで詳細',onclick:()=>{OPEN.has(key)?OPEN.delete(key):OPEN.add(key);render(LAST)}},
+  $('div',{class:'r1'},lm,$('span',{class:'nm'},name),$('span',{class:'st'},st)));
+ if(sub)r.append($('div',{class:'r2'+(subBad?' bad':''),title:sub},sub));
+ if(OPEN.has(key)&&detail)r.append(detail);return r}
+function render(d){
+ LAST=d;const S=srvList(d),Q=schedList(d),g=d.gpu;
+ const n=s=>S.filter(x=>x.s===s).length,nb=S.filter(x=>x.s==='busy'||x.s==='idle').length;
+ const qb=Q.filter(t=>t.c==='r').length,qy=Q.filter(t=>t.c==='y').length;
+ const cn=$('div',{class:'cn',title:'サーバー  青:稼働 黄:スリープ 赤:停止'},lamp('b'),String(nb),lamp('y'),String(n('sleep')),lamp('r'),String(n('off')));
+ const qc=$('div',{class:'cn',title:'スケジュール  青:正常 黄:遅延 赤:失敗'},'｜',lamp(qb?'r':qy?'y':'b'),qb?'失敗'+qb:qy?'遅延'+qy:'正常');
+ const hd=document.getElementById('hd');
+ const lk=$('a',{class:'full',href:'/full',target:'_blank',title:'詳細画面を開く',onclick:e=>e.stopPropagation()},'⤢');
+ hd.replaceChildren($('div',{class:'h1'},$('b',{},'AI監視'),cn,qc,lk,$('span',{class:'arrow'},COL?'▼':'▲')));
+ if(g){const p=g.used/g.total*100;hd.append($('div',{class:'vb'},$('span',{},'VRAM '+gb(g.used)+'/'+gb(g.total)+'G'),$('div',{class:'bar'+(p>90?' hi':p>75?' mid':'')},$('div',{style:'width:'+p+'%'})),$('span',{},p.toFixed(0)+'%')))}
+ const bd=document.getElementById('body');bd.style.display=COL?'none':'block';
+ if(!COL){
+  const k=[];
+  d.warnings.forEach(w=>k.push($('div',{class:'warn'},'⚠ '+w)));
+  k.push($('div',{class:'sec'},'サーバー・モデル'));
+  if(!S.length)k.push($('div',{class:'mut'},'登録サーバーなし'));
+  S.forEach(({v,s,key})=>{const L=LAMP[s],run=s!=='off';
+   const m=run?(v.model||(v.info_head||'').replace('【スリープ中】','')||'モデル情報なし'):'';
+   const det=$('div',{class:'dt'},$('div',{},'ポート :'+(v.port||(v.ports||[])[0]||'-')+(v.proc?'　稼働 '+up(d.now,v.proc.started):'')+(v.gpu_util?'　GPU '+v.gpu_util+'%':'')),
+    ...(run?[$('div',{},'処理: '+(v.task||(s==='sleep'?'スリープ中（次のリクエストでロード）':'なし')))]:[]),btns(v));
+   k.push(row(key,lamp(L[0],L[1]),v.name,L[2],m,false,v.name+(m?'\n'+m:''),det))});
+  k.push($('div',{class:'sec'},'スケジュール'+(d.sched_ready?'':'（取得中…）')));
+  if(d.sched_ready&&!Q.length)k.push($('div',{class:'mut'},d.sched===null?'タスクスケジューラを取得できません':'登録なし'));
+  Q.forEach(t=>k.push(row(t.key,lamp(t.c,t.bl),t.name,t.tx,t.sub,!!t.sub,t.name,$('div',{class:'dt'},...t.det.filter(x=>x).map(x=>$('div',{},x))))));
+  k.push($('div',{class:'lg'},$('span',{},lamp('b'),'稼働/正常'),$('span',{},lamp('b',1),'処理中/実行中'),$('span',{},lamp('y'),'スリープ/遅延'),$('span',{},lamp('r'),'停止/失敗'),$('span',{},lamp('g'),'無効')));
+  bd.replaceChildren(...k)}
+ fit()}
+function fit(){try{const h=document.documentElement.scrollHeight+(outerHeight-innerHeight),mx=(screen.availHeight||900);
+  const want=Math.min(h,mx);if(Math.abs(outerHeight-want)>6&&window.opener===null&&matchMedia('(display-mode:browser)').matches===false)resizeTo(outerWidth,want)}catch(e){}}
+document.getElementById('hd').addEventListener('click',()=>{COL=!COL;try{localStorage.setItem('gad_col',COL?'1':'0')}catch(e){}render(LAST)});
+async function load(){try{render(await api('/api/status'))}catch(e){document.getElementById('hd').textContent='取得失敗: '+e}}
+load();setInterval(load,5000);
+</script></body></html>
+"""
 
 HTML = r"""<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>AIサーバー監視</title>
@@ -998,7 +1148,7 @@ if __name__ == "__main__":
     srv = ThreadingHTTPServer((HOST, PORT), H)
     print("監視ダッシュボード起動: http://%s:%d/  (終了: Ctrl+C)" % (HOST, PORT))
     if "--open" in sys.argv:
-        threading.Timer(1.0, lambda: webbrowser.open("http://%s:%d/" % (HOST, PORT))).start()
+        threading.Timer(1.0, lambda: open_gadget("http://%s:%d/" % (HOST, PORT))).start()
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
