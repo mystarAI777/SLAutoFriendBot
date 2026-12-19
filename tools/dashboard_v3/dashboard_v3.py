@@ -770,11 +770,12 @@ def open_gadget(url, w=290, h=620):
             if exe:
                 try:
                     import ctypes
-                    sw = ctypes.windll.user32.GetSystemMetrics(0)
+                    sh = ctypes.windll.user32.GetSystemMetrics(1)
                 except Exception:
-                    sw = 1920
+                    sh = 1080
+                # 画面左下（タスクバー分を見込む）。開いた後はタイトルバーで自由に移動できる
                 subprocess.Popen([exe, "--app=" + url, "--window-size=%d,%d" % (w, h),
-                                  "--window-position=%d,40" % max(0, sw - w - 12)], creationflags=NOWIN)
+                                  "--window-position=12,%d" % max(0, sh - h - 90)], creationflags=NOWIN)
                 return
     except Exception:
         pass
