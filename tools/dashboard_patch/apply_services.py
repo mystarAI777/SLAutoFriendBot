@@ -41,6 +41,9 @@ def main():
         return 1
     with open(TARGET, "r", encoding="utf-8-sig") as f:
         conf = json.load(f)
+    REMOVE = ("llama-8092",)  # 使わなくなったサーバー（ユーザー指示で一覧から外す）
+    removed = [s["id"] for s in conf if s["id"] in REMOVE]
+    conf = [s for s in conf if s["id"] not in REMOVE]
     byid = {s["id"]: s for s in conf}
     added, updated = [], []
     for e in ENTRIES:
@@ -55,6 +58,7 @@ def main():
     print("services.json を更新しました。バックアップ: services.json.bak")
     print("追加:", ", ".join(added) or "なし")
     print("更新:", ", ".join(updated) or "なし")
+    print("削除:", ", ".join(removed) or "なし")
     return 0
 
 
