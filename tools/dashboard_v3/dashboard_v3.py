@@ -786,7 +786,7 @@ def op_add(pid, port, name):
     return True, "管理対象に追加しました"
 
 
-def open_gadget(url, w=290, h=620):
+def open_gadget(url, w=520, h=420):
     # 小窓(アプリ表示)を画面右端に開く。Edge/Chromeが無ければ通常のブラウザで開く
     try:
         if IS_WIN:
@@ -865,7 +865,8 @@ GADGET = r"""<!doctype html><html lang="ja"><head><meta charset="utf-8">
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--bg);color:var(--fg);font:12px/1.3 "Yu Gothic UI",Meiryo,sans-serif;overflow-x:hidden}
 body{padding:4px;scrollbar-width:thin}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:3px 5px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:4px}
+.row.open{grid-column:1/-1}
 #hd{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:4px 8px;cursor:pointer;user-select:none;position:sticky;top:0;z-index:5}
 .h1{display:flex;align-items:center;gap:8px}
 .h1 b{font-size:14px;flex:1}
@@ -881,6 +882,7 @@ body{padding:4px;scrollbar-width:thin}
 .r1{display:flex;align-items:center;gap:7px}
 .r1 .nm{flex:1;min-width:0;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .r1 .st{font-size:11px;color:var(--mut);white-space:nowrap}
+.r2 b{color:var(--fg);font-weight:700}
 .r2{margin:0 0 1px 17px;font-size:11px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .r2.bad{color:var(--r);white-space:normal}
 .row.off .nm{color:var(--mut)}
@@ -947,9 +949,10 @@ function btns(v){const run=v.running,b=$('div',{class:'btns'});
  if(run&&!v.verified)b.append($('button',{onclick:e=>{e.stopPropagation();act('/api/learn/'+v.id,{},'現在の起動コマンドを「起動」ボタン用に登録します。よろしいですか？')}},'コマンド登録'));
  if(!run&&!v.can_start)b.append($('span',{class:'mut'},'起動コマンド未登録'));return b}
 function row(key,lm,name,st,sub,subBad,title,detail){
- const r=$('div',{class:'row'+(lm==='r'&&!subBad?' off':''),title:title||'クリックで詳細',onclick:()=>{OPEN.has(key)?OPEN.delete(key):OPEN.add(key);render(LAST)}},
-  $('div',{class:'r1'},lm,$('span',{class:'nm'},name),$('span',{class:'st'},st)));
- if(sub)r.append($('div',{class:'r2'+(subBad?' bad':''),title:sub},sub));
+ const nm=name.replace('llama-server ','llama ').replace('ComfyUI ','Comfy ');
+ const r=$('div',{class:'row'+(lm.className.indexOf(' r')>0&&!subBad?' off':'')+(OPEN.has(key)&&detail?' open':''),title:title||'クリックで詳細',onclick:()=>{OPEN.has(key)?OPEN.delete(key):OPEN.add(key);render(LAST)}},
+  $('div',{class:'r1'},lm,$('span',{class:'nm'},nm)),
+  $('div',{class:'r2'+(subBad?' bad':''),title:sub||''},$('b',{},st),sub?' '+sub:''));
  if(OPEN.has(key)&&detail)r.append(detail);return r}
 function render(d){
  LAST=d;const S=srvList(d),Q=schedList(d),g=d.gpu;
