@@ -391,11 +391,34 @@ SCHED_KEYS = ("hermes", "llama", "comfy", "n8n", "ideas", "installed", "mode", "
 SCHED_PS = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8;$ErrorActionPreference='SilentlyContinue';"
             "Get-ScheduledTask|Where-Object{$_.TaskPath -notlike '\\Microsoft*'}|ForEach-Object{"
             "$i=$_|Get-ScheduledTaskInfo;"
-            "$a=($_.Actions|ForEach-Object{'{0} {1}' -f $_.Execute,$_.Arguments}) -join ' ';"
-            "[pscustomobject]@{n=$_.TaskName;s=[string]$_.State;a=$a;"
+            "$a=($_.Actions|ForEach-Object{'{0} {1}' -f $_.Execute,$_.Arguments}) -join ' ';$d=[string]$_.Description;"
+            "[pscustomobject]@{n=$_.TaskName;s=[string]$_.State;a=$a;d=$d;"
             "l=$(if($i.LastRunTime){$i.LastRunTime.ToString('s')});"
             "x=$(if($i.NextRunTime){$i.NextRunTime.ToString('s')});r=[int64]$i.LastTaskResult}}|"
             "ConvertTo-Json -Compress")
+# 何をするタスクか（Obsidianノートの内容に基づく。名前の一部が一致したら採用）
+KNOWN_DESC = (
+    ("installedversions", "毎朝6:30に、インストール済みソフトのバージョンを記録"),
+    ("restorehermesllama", "毎晩23:00に、Hermes用llamaを元の状態に戻す"),
+    ("llama-qwythos-ensure", "llama(8094)が止まっていたら自動で再起動（10分毎）"),
+    ("pcmode", "PCモード（ゲーム/AI）の状態を定期更新"),
+)
+
+
+def task_desc(name, desc, action):
+    n = (name or "").lower()
+    for k, v in KNOWN_DESC:
+        if k in n:
+            return v
+    d = " ".join(str(desc or "").split())
+    if d:
+        return d[:80]
+    for tok in str(action or "").replace('"', " ").split():
+        if tok.lower().endswith((".py", ".bat", ".cmd", ".ps1")):
+            return "実行: " + os.path.basename(tok.replace("\\", "/"))
+    return ""
+
+
 RES_LABEL = {0: "成功", 267009: "実行中", 267011: "未実行", 267014: "停止された"}
 
 
@@ -413,7 +436,9 @@ def parse_sched(txt):
         last = str(x.get("l") or "")
         last = "" if last[:4] in ("1999", "1601", "0001") else last.replace("T", " ")[:16]
         r = x.get("r")
-        res.append({"name": nm, "state": str(x.get("s") or ""), "last": last,
+        if nm.lower() in [h.strip().lower() for h in os.environ.get("DASH_HIDE", "").split(",") if h.strip()]:
+            continue
+        res.append({"name": nm, "desc": task_desc(nm, x.get("d"), x.get("a")), "state": str(x.get("s") or ""), "last": last,
                     "next": str(x.get("x") or "").replace("T", " ")[:16],
                     "result": RES_LABEL.get(r, "失敗（コード %s）" % r),
                     "bad": r not in RES_LABEL, "action": str(x.get("a") or "")[:120]})
@@ -477,6 +502,7 @@ def parse_hermes(txt, now=None):
         if overdue:
             result, bad = "遅延（予定時刻を過ぎても未実行。ゲートウェイ停止の可能性）", True
         res.append({"name": "Hermes: " + str(j.get("name") or j.get("id") or "?"),
+                    "desc": ("Hermesの定期ジョブ（%s）" % disp) if disp else "Hermesの定期ジョブ",
                     "state": "Disabled" if paused else ("Running" if running else "Ready"),
                     "last": last, "next": "" if paused else nxt, "result": result, "bad": bad,
                     "action": "Hermes cron " + disp})
@@ -837,27 +863,28 @@ GADGET = r"""<!doctype html><html lang="ja"><head><meta charset="utf-8">
 <style>
 :root{--bg:#14171c;--card:#1e232b;--fg:#e9ecf1;--mut:#8f9aa8;--bd:#2d343f;--b:#3b9bff;--y:#f5b301;--r:#ff4d4d;--g:#6b7280}
 *{box-sizing:border-box}
-html,body{margin:0;background:var(--bg);color:var(--fg);font:13px/1.35 "Yu Gothic UI",Meiryo,sans-serif;overflow-x:hidden}
-body{padding:6px;scrollbar-width:thin}
-#hd{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:6px 9px;cursor:pointer;user-select:none;position:sticky;top:0;z-index:5}
+html,body{margin:0;background:var(--bg);color:var(--fg);font:12px/1.3 "Yu Gothic UI",Meiryo,sans-serif;overflow-x:hidden}
+body{padding:4px;scrollbar-width:thin}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:3px 5px}
+#hd{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:4px 8px;cursor:pointer;user-select:none;position:sticky;top:0;z-index:5}
 .h1{display:flex;align-items:center;gap:8px}
 .h1 b{font-size:14px;flex:1}
 .cn{display:flex;align-items:center;gap:3px;font-weight:700;margin-left:4px}
 .arrow{color:var(--mut);font-size:11px}
 .full{color:var(--mut);text-decoration:none;font-size:14px;padding:0 2px}.full:hover{color:var(--fg)}
-.vb{display:flex;align-items:center;gap:6px;margin-top:5px;font-size:11px;color:var(--mut)}
+.vb{display:flex;align-items:center;gap:6px;margin-top:3px;font-size:11px;color:var(--mut)}
 .bar{flex:1;height:6px;background:var(--bd);border-radius:3px;overflow:hidden}.bar>div{height:100%;background:var(--b);transition:width .6s}.bar.mid>div{background:var(--y)}.bar.hi>div{background:var(--r)}
-#body{margin-top:6px}
-.sec{font-size:11px;font-weight:700;color:var(--mut);margin:8px 2px 3px;letter-spacing:.06em}
-.row{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:5px 8px;margin-bottom:4px;cursor:pointer}
+#body{margin-top:3px}
+.sec{font-size:11px;font-weight:700;color:var(--mut);margin:5px 2px 2px;letter-spacing:.06em}
+.row{background:var(--card);border:1px solid var(--bd);border-radius:6px;padding:2px 7px;min-width:0;cursor:pointer}
 .row:hover{border-color:var(--mut)}
 .r1{display:flex;align-items:center;gap:7px}
 .r1 .nm{flex:1;min-width:0;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .r1 .st{font-size:11px;color:var(--mut);white-space:nowrap}
-.r2{margin:1px 0 0 19px;font-size:11.5px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.r2{margin:0 0 1px 17px;font-size:11px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .r2.bad{color:var(--r);white-space:normal}
 .row.off .nm{color:var(--mut)}
-.lamp{width:12px;height:12px;border-radius:50%;flex:none;background:var(--g);box-shadow:inset 0 -2px 3px rgba(0,0,0,.35)}
+.lamp{width:10px;height:10px;border-radius:50%;flex:none;background:var(--g);box-shadow:inset 0 -2px 3px rgba(0,0,0,.35)}
 .lamp.b{background:var(--b);box-shadow:0 0 6px 1px rgba(59,155,255,.6)}
 .lamp.y{background:var(--y);box-shadow:0 0 6px 1px rgba(245,179,1,.55)}
 .lamp.r{background:var(--r);box-shadow:0 0 6px 1px rgba(255,77,77,.6)}
@@ -873,7 +900,7 @@ button.go{border-color:var(--b);color:var(--b)}button.stop{border-color:var(--r)
 button:disabled{opacity:.35;cursor:default}
 .warn{background:#3a1d1d;border:1px solid var(--r);color:#ffb3b3;border-radius:8px;padding:3px 8px;margin-bottom:4px;font-size:11.5px}
 .mut{color:var(--mut);font-size:12px;padding:2px 4px}
-.lg{display:flex;gap:8px;flex-wrap:wrap;font-size:10.5px;color:var(--mut);margin:8px 2px 2px}
+.lg{display:none;gap:8px;flex-wrap:wrap;font-size:10.5px;color:var(--mut);margin:8px 2px 2px}
 .lg span{display:flex;align-items:center;gap:3px}.lg .lamp{width:8px;height:8px;box-shadow:none}
 #toast{position:fixed;left:6px;right:6px;bottom:6px;background:var(--card);border:1px solid var(--bd);border-left:4px solid var(--b);border-radius:8px;padding:6px 9px;display:none;font-size:12px;z-index:9}
 #toast.ng{border-left-color:var(--r)}
@@ -907,11 +934,11 @@ function schedList(d){
   if(t.state==='Running'){bl=1;tx='実行中'}
   else if(t.state==='Disabled'){c='g';tx='無効'}
   else if(t.bad){const od=(t.result||'').startsWith('遅延');c=od?'y':'r';tx=od?'遅延':'失敗'}
-  a.push({key:'s:'+t.name,name:t.name,c,bl,tx,sub:(t.bad&&t.state!=='Disabled')?t.result:'',rank:t.state==='Running'?0:(t.bad&&t.state!=='Disabled')?1:t.state==='Disabled'?3:2,next:t.next||'~',
-   det:['前回: '+(t.last||'-')+'　次回: '+(t.next||'-'),'結果: '+t.result,t.action||'']})});
+  a.push({key:'s:'+t.name,name:t.name,c,bl,tx,sub:(t.bad&&t.state!=='Disabled')?t.result:'',desc:t.desc||'',rank:t.state==='Running'?0:(t.bad&&t.state!=='Disabled')?1:t.state==='Disabled'?3:2,next:t.next||'~',
+   det:[t.desc||'','前回: '+(t.last||'-')+'　次回: '+(t.next||'-'),'結果: '+t.result,t.action||'']})});
  d.services.concat(d.others).filter(v=>(v.schedules||[]).length).forEach(v=>v.schedules.forEach(w=>{
   const er=w.status==='error'||w.status==='crashed',rn=w.status==='running';
-  a.push({key:'w:'+v.name+w.name,name:v.name+': '+w.name,c:er?'r':'b',bl:rn?1:0,tx:er?'失敗':rn?'実行中':'定期',sub:er?'直近の実行が '+w.status:'',rank:rn?0:er?1:2,next:'~',det:['直近の実行: '+(w.last||'-'),'結果: '+w.status]})}));
+  a.push({key:'w:'+v.name+w.name,name:v.name+': '+w.name,c:er?'r':'b',bl:rn?1:0,tx:er?'失敗':rn?'実行中':'定期',desc:'n8nの定期実行ワークフロー',sub:er?'直近の実行が '+w.status:'',rank:rn?0:er?1:2,next:'~',det:['直近の実行: '+(w.last||'-'),'結果: '+w.status]})}));
  return a.sort((x,y)=>x.rank-y.rank||(x.next<y.next?-1:x.next>y.next?1:0))}
 function btns(v){const run=v.running,b=$('div',{class:'btns'});
  if(v.monitor_only||v.id===undefined){b.append($('span',{class:'mut'},v.monitor_only?'監視のみ':'登録外'));return b}
@@ -940,14 +967,16 @@ function render(d){
   d.warnings.forEach(w=>k.push($('div',{class:'warn'},'⚠ '+w)));
   k.push($('div',{class:'sec'},'サーバー・モデル'));
   if(!S.length)k.push($('div',{class:'mut'},'登録サーバーなし'));
+  const G1=$('div',{class:'grid'});k.push(G1);
   S.forEach(({v,s,key})=>{const L=LAMP[s],run=s!=='off';
    const m=run?(v.model||(v.info_head||'').replace('【スリープ中】','')||'モデル情報なし'):'';
    const det=$('div',{class:'dt'},$('div',{},'ポート :'+(v.port||(v.ports||[])[0]||'-')+(v.proc?'　稼働 '+up(d.now,v.proc.started):'')+(v.gpu_util?'　GPU '+v.gpu_util+'%':'')),
     ...(run?[$('div',{},'処理: '+(v.task||(s==='sleep'?'スリープ中（次のリクエストでロード）':'なし')))]:[]),btns(v));
-   k.push(row(key,lamp(L[0],L[1]),v.name,L[2],m,false,v.name+(m?'\n'+m:''),det))});
+   G1.append(row(key,lamp(L[0],L[1]),v.name,L[2],m,false,v.name+(m?'\n'+m:''),det))});
   k.push($('div',{class:'sec'},'スケジュール'+(d.sched_ready?'':'（取得中…）')));
   if(d.sched_ready&&!Q.length)k.push($('div',{class:'mut'},d.sched===null?'タスクスケジューラを取得できません':'登録なし'));
-  Q.forEach(t=>k.push(row(t.key,lamp(t.c,t.bl),t.name,t.tx,t.sub,!!t.sub,t.name,$('div',{class:'dt'},...t.det.filter(x=>x).map(x=>$('div',{},x))))));
+  const G2=$('div',{class:'grid'});k.push(G2);
+  Q.forEach(t=>G2.append(row(t.key,lamp(t.c,t.bl),t.name,t.tx,t.sub||t.desc,!!t.sub,t.name+(t.desc?'\n'+t.desc:''),$('div',{class:'dt'},...t.det.filter(x=>x).map(x=>$('div',{},x))))));
   k.push($('div',{class:'lg'},$('span',{},lamp('b'),'稼働/正常'),$('span',{},lamp('b',1),'処理中/実行中'),$('span',{},lamp('y'),'スリープ/遅延'),$('span',{},lamp('r'),'停止/失敗'),$('span',{},lamp('g'),'無効')));
   bd.replaceChildren(...k)}
  fit()}
