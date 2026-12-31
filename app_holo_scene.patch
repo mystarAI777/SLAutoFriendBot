@@ -1,0 +1,44 @@
+diff --git a/app.py b/app.py
+--- a/app.py
++++ b/app.py
+@@ -90,0 +91,1 @@
++import holo_scene as hs
+@@ -6966,0 +6968,4 @@
++    try:
++        reviewed_scenes = hs.render_context(hs.select_scenes(message, history))
++    except Exception:
++        reviewed_scenes = ''
+@@ -7016,0 +7022,20 @@
++    # Search historical public articles by the relevant members, rather than only newest news.
++    scene_article_context = ''
++    if not reviewed_scenes and hs.is_archive_request(message):
++        try:
++            from sqlalchemy import or_
++            scene_members = list(dict.fromkeys(detected_names or hs.identify(message)[0]))[:5]
++            if scene_members:
++                with get_db_session() as db:
++                    q = db.query(HololiveNews).filter(HololiveNews.url.isnot(None))
++                    for name in scene_members:
++                        aliases = hs.ALIASES.get(name, (name,))
++                        q = q.filter(or_(*(condition for alias in aliases for condition in
++                            (HololiveNews.title.contains(alias), HololiveNews.content.contains(alias)))))
++                    articles = [{'title': n.title, 'body': n.content, 'url': n.url,
++                        'collected': str(n.created_at)[:10]} for n in
++                        q.order_by(HololiveNews.created_at.desc()).limit(80).all()]
++                scene_article_context = hs.rank_article_candidates(message, articles, scene_members)
++        except Exception:
++            logger.warning('Scene article candidates unavailable')
++
+@@ -7296,0 +7322,5 @@
++{hs.SCENE_PROMPT}
++【レビュー済み具体的場面（資料種別を明示）】
++{reviewed_scenes or '該当する収録場面なし'}
++【未レビューの公開記事候補（具体的事実の確認用）】
++{scene_article_context or '該当資料なし'}
+@@ -8640,0 +8671,6 @@
++            # Reviewed archival scenes beat generic automatic Web search; fresh or explicit searches keep existing routing.
++            if not ai_text:
++                try:
++                    ai_text = hs.direct_scene_reply(message, history)
++                except Exception:
++                    logger.warning('Reviewed scene catalog unavailable')
