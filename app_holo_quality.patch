@@ -1,0 +1,536 @@
+diff --git a/app.py b/app.py
+--- a/app.py
++++ b/app.py
+@@ -89,0 +90,1 @@
++import holo_quality as hq
+@@ -873,1 +874,1 @@
+-        cache_key = hashlib.md5(text[:200].encode()).hexdigest()
++        cache_key = hashlib.sha256(text[:2000].encode()).hexdigest()
+@@ -962,4 +963,10 @@
+-                if chunk_type:
+-                    q = q.filter(MemvidEmbedding.chunk_type == chunk_type)
+-                if user_uuid:
+-                    q = q.filter(MemvidEmbedding.user_uuid == user_uuid)
++                if chunk_type == 'conversation':
++                    if not user_uuid:
++                        return []
++                    q = q.filter(MemvidEmbedding.chunk_type == 'conversation',
++                                 MemvidEmbedding.user_uuid == user_uuid)
++                else:
++                    q = q.filter(MemvidEmbedding.chunk_type.in_(hq.PUBLIC_KINDS),
++                                 MemvidEmbedding.user_uuid.is_(None))
++                    if chunk_type:
++                        q = q.filter(MemvidEmbedding.chunk_type == chunk_type)
+@@ -970,1 +977,1 @@
+-                ).limit(500).all()
++                ).limit(1000).all()
+@@ -977,1 +984,2 @@
+-                        if sim >= min_similarity:
++                        lexical = hq.relevance(query, c.content)
++                        if sim >= min_similarity or lexical >= .2:
+@@ -978,0 +987,1 @@
++                                'rank': .72 * sim + .28 * lexical,
+@@ -987,1 +996,1 @@
+-                scored.sort(key=lambda x: x['similarity'], reverse=True)
++                scored.sort(key=lambda x: x['rank'], reverse=True)
+@@ -995,6 +1004,1 @@
+-        """
+-        既存DBから知識チャンクを生成してインデックス構築
+-        (Memvid: build() 相当)
+-        対象: HololiveNews, HolomemWiki, HolomemLingo
+-        """
+-        logger.info("🏗️ Memvid知識インデックス構築開始...")
++        """Refresh public sources with bounded embedding usage."""
+@@ -1002,44 +1006,39 @@
+-        
+-        try:
+-            with get_db_session() as session:
+-                # ホロライブニュース (タイトル+本文)
+-                news_list = session.query(HololiveNews).order_by(
+-                    HololiveNews.created_at.desc()
+-                ).limit(50).all()
+-                
+-                news_chunks = []
+-                for n in news_list:
+-                    text = f"{n.title}\n{n.content or ''}"[:1000]
+-                    # 既にインデックス済みかチェック
+-                    existing = session.query(MemvidEmbedding).filter_by(
+-                        chunk_type='hololive_news',
+-                        source_id=n.id
+-                    ).first()
+-                    if not existing:
+-                        news_chunks.append({'content': text, 'source_id': n.id})
+-                
+-                if news_chunks:
+-                    total += self.add_chunks(news_chunks, 'hololive_news')
+-                
+-                # ホロメンWiki (エピソード情報)
+-                wiki_list = session.query(HolomemWiki).filter(
+-                    HolomemWiki.episodes.isnot(None)
+-                ).limit(30).all()
+-                
+-                wiki_chunks = []
+-                for w in wiki_list:
+-                    text = f"{w.member_name}\n{w.description or ''}\n{w.episodes or ''}"[:1000]
+-                    existing = session.query(MemvidEmbedding).filter_by(
+-                        chunk_type='holomem_wiki',
+-                        source_id=w.id
+-                    ).first()
+-                    if not existing:
+-                        wiki_chunks.append({'content': text, 'source_id': w.id})
+-                
+-                if wiki_chunks:
+-                    total += self.add_chunks(wiki_chunks, 'holomem_wiki')
+-        
+-        except Exception as e:
+-            logger.error(f"Memvid知識インデックス構築エラー: {e}")
+-        
+-        logger.info(f"✅ Memvid知識インデックス構築完了: {total}チャンク追加")
++        try:
++            with get_db_session() as session:
++                buckets = defaultdict(deque)
++                for n in session.query(HololiveNews).order_by(HololiveNews.created_at.desc()).limit(100).all():
++                    buckets['hololive_news'].append((n.id, f"{n.title}\n{n.content or ''}\n出典:{n.url or ''}"))
++                for w in session.query(HolomemWiki).all():
++                    buckets['holomem_wiki'].append((w.id, f"{w.member_name}\n{w.description or ''}\n{w.episodes or ''}"))
++                for l in session.query(HolomemLingo).all():
++                    buckets['holomem_lingo'].append((l.id, f"{l.member_name}\n{l.data or ''}"))
++                for e in session.query(HoloEvidenceRecord).order_by(HoloEvidenceRecord.created_at.desc()).limit(100).all():
++                    buckets['holo_evidence'].append((e.id, f"{e.title}\n{e.body}\n{e.source_url}"))
++                attempts = 0
++                while any(buckets.values()) and attempts < 20:
++                    for kind, bucket in buckets.items():
++                        if not bucket or attempts >= 20:
++                            continue
++                        source_id, body = bucket.popleft()
++                        body = body[:2000]
++                        if len(body) < 10:
++                            continue
++                        row = session.query(MemvidEmbedding).filter_by(
++                            chunk_type=kind, source_id=source_id, user_uuid=None).first()
++                        if row and row.content == body and row.embedding_json:
++                            continue
++                        attempts += 1
++                        vec = self._get_embedding(body)
++                        if not vec:
++                            continue
++                        if row:
++                            row.content = body
++                            row.embedding_json = json.dumps(vec)
++                            row.embedding_dim = len(vec)
++                            row.created_at = datetime.utcnow()
++                        else:
++                            session.add(MemvidEmbedding(chunk_type=kind, source_id=source_id,
++                                content=body, embedding_json=json.dumps(vec), embedding_dim=len(vec)))
++                        total += 1
++        except Exception as e:
++            logger.error(f"Memvid knowledge refresh: {e}")
+@@ -1047,1 +1046,1 @@
+-    
++
+@@ -1327,0 +1327,14 @@
++class HoloEvidenceRecord(Base):
++    __tablename__ = 'holo_evidence_records'
++    id = Column(Integer, primary_key=True)
++    record_hash = Column(String(64), unique=True, nullable=False, index=True)
++    kind = Column(String(40), nullable=False, index=True)
++    title = Column(Text, nullable=False)
++    body = Column(Text, nullable=False)
++    source = Column(String(30), nullable=False)
++    source_url = Column(String(600), nullable=False)
++    event_date = Column(String(40), nullable=True)
++    members_json = Column(Text, nullable=False)
++    created_at = Column(DateTime, default=datetime.utcnow, index=True)
++
++
+@@ -2218,1 +2231,1 @@
+-                                if len(alias) >= 3 and alias not in self._all_keywords:
++                                if len(alias) >= 3 and alias not in self._keywords[name]:
+@@ -2231,7 +2244,3 @@
+-        """後方互換: 最初に見つかった1人だけ返す"""
+-        with self._lock:
+-            normalized = knowledge_base.normalize_query(message)
+-            for keyword in self._all_keywords:
+-                if keyword in normalized:
+-                    return keyword
+-            return None
++        """Return canonical member names."""
++        names = self.detect_all_in_message(message, limit=1)
++        return names[0] if names else None
+@@ -2240,23 +2249,5 @@
+-        """
+-        v33.16: メッセージ中の全ホロメンを検出して返す(最大 limit 人)。
+-        重複は排除し、長いキーワードを優先(フルネームが愛称より先に検出される)。
+-        """
+-        with self._lock:
+-            normalized = knowledge_base.normalize_query(message)
+-            sorted_keywords = sorted(self._all_keywords, key=len, reverse=True)
+-            detected = []
+-            consumed_ranges = []
+-
+-            for keyword in sorted_keywords:
+-                idx = normalized.find(keyword)
+-                if idx < 0:
+-                    continue
+-                end = idx + len(keyword)
+-                overlap = any(not (end <= s or idx >= e) for s, e in consumed_ranges)
+-                if overlap:
+-                    continue
+-                detected.append(keyword)
+-                consumed_ranges.append((idx, end))
+-                if len(detected) >= limit:
+-                    break
+-            return detected
++        with self._lock:
++            mappings = {k: list(v) for k, v in self._keywords.items()}
++            for alias, full in knowledge_base.nickname_map.items():
++                mappings.setdefault(full, []).append(alias)
++            return hq.canonical_names(message, mappings, limit)
+@@ -2411,0 +2403,1 @@
++    member_name = canonical_holomem_name(member_name) or member_name
+@@ -2600,0 +2593,1 @@
++                    archive_holo_stream(item)
+@@ -2647,0 +2641,2 @@
++                if hq.relevance(stream_title, (news.title or '') + ' ' + (news.content or '')) < .15:
++                    continue
+@@ -2701,1 +2696,1 @@
+-この配信を見た「もちこ」として、具体的で感情豊かな感想を300文字以内で書いてください。
++配信タイトルと確認できた反応だけを根拠に、もちこの意見を300文字以内で書いてください。視聴した、具体的な場面を見た、発言を聞いた等の創作は禁止。
+@@ -2709,1 +2704,1 @@
+-「まじ神回！{member_name}のあのリアクション爆笑すぎてお腹痛いww しかもトークのテンポ感が最高で、あの展開まじ予想外だったし。ファンサも神だったわ〜」
++「{member_name}のこのタイトル気になるじゃん！反応を読むと楽しみにしてる人がいるみたい。具体的な場面はまだ確認できてないけどね」
+@@ -2744,9 +2739,2 @@
+-    # フォールバック: 詳細テンプレート
+-    templates = [
+-        f"{member_name}の配信まじ最高だった！特に{stream_title[:20]}...の展開、予想外すぎて爆笑したわ。トークのテンポ感も神だし、リスナーとのやり取りも面白すぎる。",
+-        f"今日の{member_name}、神回すぎてやばい。{stream_title[:20]}...って内容だったんだけど、あのリアクション最高すぎて何回も見返してる。まじ推せるわ〜",
+-        f"{member_name}のこの配信、何回でも見れるわ〜。{stream_title[:20]}...のシーン、まじ感動したし泣きそうになった。あの距離感と優しさがほんと好き。"
+-    ]
+-    
+-    return {
+-        'feeling': random.choice(templates)[:300],
++    return {
++        'feeling': f"{member_name}の「{stream_title[:60]}」気になるじゃん！内容はまだ確認できてないけどね。",
+@@ -3030,1 +3018,1 @@
+-                context += f"\n【もちこの{member_name}への想い】\n"
++                context += f"\n【もちこの{member_name}への想い（生成感想・事実ではない）】\n"
+@@ -3033,1 +3021,1 @@
+-                context += f"- 推し度: {feeling.love_level}/100 (視聴{feeling.total_watch_count}回)\n"
++                context += f"- 推し度: {feeling.love_level}/100 (記録{feeling.total_watch_count}件)\n"
+@@ -3044,1 +3032,1 @@
+-                context += f"\n【最近見た{member_name}の配信】\n"
++                context += f"\n【最近収集した{member_name}の配信情報・生成感想（視聴未確認）】\n"
+@@ -3148,0 +3137,87 @@
++def store_holo_evidence(evidence):
++    if not evidence or not hq.public_url(evidence.url):
++        return
++    try:
++        digest = hashlib.sha256((evidence.kind + '|' + evidence.url).encode()).hexdigest()
++        with get_db_session() as db:
++            row = db.query(HoloEvidenceRecord).filter_by(record_hash=digest).first()
++            if not row:
++                row = HoloEvidenceRecord(record_hash=digest)
++                db.add(row)
++            row.kind, row.title, row.body = evidence.kind, evidence.title[:500], evidence.body[:1800]
++            row.source, row.source_url = evidence.source, evidence.url[:600]
++            row.event_date = evidence.date[:40]
++            row.members_json = json.dumps(evidence.members, ensure_ascii=False)
++    except Exception:
++        logger.warning("Public Hololive evidence storage failed")
++
++
++def fetch_official_holo_article(url, title):
++    if not hq.official_news_url(url):
++        return title, ""
++    try:
++        response = requests.get(url, headers={'User-Agent': 'MochikoBot/1.0'},
++                                timeout=8, allow_redirects=False)
++        if response.status_code != 200:
++            return title, ""
++        soup = BeautifulSoup(response.content, 'html.parser')
++        article = soup.select_one('article') or soup.select_one('main')
++        if not article:
++            return title, ""
++        for node in article.select('script, style, nav, footer, header'):
++            node.decompose()
++        body = ' '.join(p.get_text(' ', strip=True) for p in article.select('p') if p.get_text(strip=True))
++        time_node = soup.select_one('article time') or soup.select_one('time')
++        date = (time_node.get('datetime') or time_node.get_text(strip=True)) if time_node else ""
++        return (body[:1800] if len(body) > 30 else title), date[:40]
++    except Exception:
++        return title, ""
++
++
++def archive_holo_stream(item):
++    try:
++        evidence = hq.stream_evidence(item, canonical_holomem_name)
++        if evidence:
++            store_holo_evidence(evidence)
++    except Exception:
++        logger.debug("Hololive stream metadata unavailable")
++
++
++def get_holo_evidence_context(message, member_names):
++    evidence = []
++    try:
++        with get_db_session() as db:
++            records = db.query(HoloEvidenceRecord).order_by(HoloEvidenceRecord.created_at.desc()).limit(100).all()
++            for name in member_names:
++                records += db.query(HoloEvidenceRecord).filter(
++                    HoloEvidenceRecord.members_json.contains(name)).order_by(
++                    HoloEvidenceRecord.created_at.desc()).limit(40).all()
++            for r in records:
++                try:
++                    evidence.append(hq.Evidence(r.kind, r.title, r.body, r.source,
++                        r.source_url, r.event_date or '', tuple(json.loads(r.members_json))))
++                except (ValueError, TypeError):
++                    continue
++            for name in member_names:
++                w = db.query(HolomemWiki).filter_by(member_name=name).first()
++                if w:
++                    evidence.append(hq.Evidence("episode", name + " Wiki エピソード",
++                        (w.episodes or w.description or '')[:1000], "wiki", "",
++                        str(w.last_updated or '')[:10], (name,)))
++                l = db.query(HolomemLingo).filter_by(member_name=name).first()
++                if l and l.data:
++                    evidence.append(hq.Evidence("fan", name + " ファン用語",
++                        l.data[:750], "wiki", "", str(l.updated_at or '')[:10], (name,)))
++            for n in db.query(HololiveNews).order_by(HololiveNews.created_at.desc()).limit(100).all():
++                combined = (n.title or '') + ' ' + (n.content or '')
++                mentions = tuple(name for name in member_names if name in combined)
++                evidence.append(hq.Evidence("news", n.title or '',
++                    (n.content or '')[:800] + "（取得日:" + str(n.created_at)[:10] + "）",
++                    "official" if hq.official_news_url(n.url or '') else "fan",
++                    n.url or '', "", mentions))
++        return hq.select_evidence(message, evidence, member_names, limit=8, budget=4200)
++    except Exception:
++        logger.debug("Hololive evidence context unavailable")
++        return ""
++
++
+@@ -3162,1 +3237,2 @@
+-                        "ON CONFLICT (news_hash) DO NOTHING"
++                        "ON CONFLICT (news_hash) DO UPDATE SET content = EXCLUDED.content "
++                        "WHERE length(EXCLUDED.content) > length(hololive_news.content)"
+@@ -3187,0 +3264,1 @@
++            detail_budget = 5
+@@ -3201,2 +3278,12 @@
+-                    if _save_news(title, title, link, news_hash):
+-                        added += 1
++                    with get_db_session() as db:
++                        existing = db.query(HololiveNews).filter_by(news_hash=news_hash).first()
++                        needs_body = not existing or not existing.content or existing.content == existing.title
++                    body, published = title, ''
++                    if needs_body and detail_budget > 0:
++                        detail_budget -= 1
++                        body, published = fetch_official_holo_article(link, title)
++                    if _save_news(title, body, link, news_hash):
++                        added += 1
++                    if body != title:
++                        store_holo_evidence(hq.Evidence('news', title, body, 'official', link, published,
++                            tuple(holomem_manager.detect_all_in_message(title + ' ' + body))))
+@@ -3857,0 +3945,1 @@
++                archive_holo_stream(item)
+@@ -4295,1 +4383,1 @@
+-        f"{i+1}. {r['title']}: {r['snippet']}"
++        f"{i+1}. {r['title']}: {r['snippet']} 出典:{r.get('url', '')}"
+@@ -4458,1 +4546,1 @@
+-def get_taught_knowledge_context(message: str, limit: int = 2) -> str:
++def get_taught_knowledge_context(message: str, limit: int = 2, user_uuid: str = None) -> str:
+@@ -4461,3 +4549,5 @@
+-    try:
+-        with get_db_session() as session:
+-            items = session.query(UserTaughtKnowledge).order_by(
++    if not user_uuid:
++        return ''
++    try:
++        with get_db_session() as session:
++            items = session.query(UserTaughtKnowledge).filter_by(user_uuid=user_uuid).order_by(
+@@ -5193,1 +5283,1 @@
+-                    "WHERE member_name = :m AND kind = 'episode' "
++                    "WHERE member_name = :m AND kind = 'episode' AND source IN ('x','news') "
+@@ -5340,1 +5430,1 @@
+-                "WHERE member_name = :m AND kind = 'episode' "
++                "WHERE member_name = :m AND kind = 'episode' AND source IN ('x','news') "
+@@ -5350,1 +5440,1 @@
+-                "WHERE member_name = :m AND keywords IS NOT NULL AND keywords <> ''"
++                "WHERE member_name = :m AND source IN ('x','news') AND keywords IS NOT NULL AND keywords <> ''"
+@@ -5412,1 +5502,1 @@
+-                "SELECT episode, feeling, keywords FROM holomem_x_memory WHERE member_name = :m"
++                "SELECT episode, feeling, keywords FROM holomem_x_memory WHERE member_name = :m AND source IN ('x','news')"
+@@ -5442,1 +5532,1 @@
+-    """二段構え検索: 既存の background_deep_search を実行し、結果を7日キャッシュとして記憶"""
++    """Do not promote generated/user-specific answers to shared knowledge."""
+@@ -5444,19 +5533,0 @@
+-    try:
+-        member_name = query_data.get('x_member')
+-        tokens = query_data.get('x_tokens') or []
+-        if not member_name or not tokens:
+-            return
+-        with get_db_session() as session:
+-            task = session.query(BackgroundTask).filter_by(task_id=task_id).first()
+-            result = task.result if task else None
+-        if not result or '見つからなかった' in result:
+-            return
+-        with engine.connect() as conn:
+-            with conn.begin():
+-                conn.execute(text(
+-                    "INSERT INTO holomem_x_memory (member_name, kind, episode, keywords, importance, source, mention_count) "
+-                    "VALUES (:m, 'cache', :e, :k, 2, 'web', 1)"
+-                ), {"m": member_name, "e": result[:390], "k": ','.join(tokens)[:290]})
+-        logger.info(f"💾 WEB補完をキャッシュ: {member_name} {tokens}")
+-    except Exception as e:
+-        logger.warning(f"⚠️ WEB補完キャッシュ保存エラー: {e}")
+@@ -6892,1 +6963,1 @@
+-def generate_ai_response(user_data: UserData, message: str, history: List[Dict], reference_info: str = "", is_detailed: bool = False, is_task_report: bool = False, session=None) -> str:
++def generate_ai_response(user_data: UserData, message: str, history: List[Dict], reference_info: str = "", is_detailed: bool = False, is_task_report: bool = False, session=None, provider_override=None) -> str:
+@@ -6895,0 +6967,2 @@
++    detected_names = []
++    holo_evidence = ''
+@@ -6901,1 +6974,1 @@
+-        detected_names = holomem_manager.detect_all_in_message(normalized_message, limit=5)
++        detected_names = holomem_manager.detect_all_in_message(message, limit=5)
+@@ -6947,1 +7020,1 @@
+-        if any(kw in message for kw in holo_keywords):
++        if detected_names or 'ホロ' in message or 'VTuber' in message:
+@@ -6993,3 +7066,3 @@
+-                            news_lines.append(f"{i}. 【{n.title}】{body_preview}")
+-                        else:
+-                            news_lines.append(f"{i}. 【{n.title}】")
++                            news_lines.append(f"{i}. 【{n.title}】{body_preview} 出典:{n.url or '不明'} 取得:{n.created_at:%Y-%m-%d}")
++                        else:
++                            news_lines.append(f"{i}. 【{n.title}】出典:{n.url or '不明'} 取得:{n.created_at:%Y-%m-%d}")
+@@ -7011,2 +7084,2 @@
+-                    LiveSchedule.scheduled_at >= live_from,
+-                    LiveSchedule.scheduled_at <= live_to
++                    LiveSchedule.status == 'live',
++                    LiveSchedule.fetched_at >= now_utc - timedelta(hours=1)
+@@ -7019,1 +7092,3 @@
+-                    LiveSchedule.scheduled_at >= upcoming_from,
++                    LiveSchedule.status == 'upcoming',
++                    LiveSchedule.fetched_at >= now_utc - timedelta(hours=1),
++                    LiveSchedule.scheduled_at >= now_utc,
+@@ -7025,1 +7100,1 @@
+-                    sched_lines.append("▼配信中 or もうすぐ開始:")
++                    sched_lines.append("▼配信中（取得時点）:")
+@@ -7028,2 +7103,2 @@
+-                        collab_mark = f"(コラボ{s.collab_count}人)" if s.is_collab else ""
+-                        sched_lines.append(f"  {jst.strftime('%H:%M')} {s.member_name} {collab_mark}")
++                        collab_mark = f"(関連メンション{s.collab_count-1}人・共演未確認)" if s.is_collab else ""
++                        sched_lines.append(f"  {jst.strftime('%m/%d %H:%M')} {s.member_name} {collab_mark} {s.url}")
+@@ -7035,2 +7110,2 @@
+-                        collab_mark = f"(コラボ{s.collab_count}人)" if s.is_collab else ""
+-                        sched_lines.append(f"  {jst.strftime('%H:%M')} {s.member_name} {collab_mark}")
++                        collab_mark = f"(関連メンション{s.collab_count-1}人・共演未確認)" if s.is_collab else ""
++                        sched_lines.append(f"  {jst.strftime('%m/%d %H:%M')} {s.member_name} {collab_mark} {s.url}")
+@@ -7043,52 +7118,3 @@
+-    # 2a-3. ★ 追加: ホロメン個別情報（名前が会話に出たら）
+-    try:
+-        with get_db_session() as session_lore:
+-            # メッセージにメンバー名が含まれているか判定
+-            members = session_lore.query(HolomemWiki).filter(
+-                HolomemWiki.status == '現役'
+-            ).all()
+-            matched_member = None
+-            for m in members:
+-                # メンバー名そのもの、または別名（tagsカラム）で判定
+-                if m.member_name in message:
+-                    matched_member = m
+-                    break
+-
+-            if matched_member:
+-                lore_blocks = []
+-                # エピソード
+-                if matched_member.episodes:
+-                    lore_blocks.append(f"▼{matched_member.member_name}のエピソード:\n{matched_member.episodes[:600]}")
+-                # ファン用語（lingoテーブル）
+-                lingo = session_lore.query(HolomemLingo).filter_by(
+-                    member_name=matched_member.member_name
+-                ).first()
+-                if lingo and lingo.data:
+-                    try:
+-                        d = json.loads(lingo.data)
+-                        lingo_parts = []
+-                        if d.get('fannames'):
+-                            lingo_parts.append(f"ファンネーム: {', '.join(d['fannames'][:5])}")
+-                        if d.get('hashtags'):
+-                            lingo_parts.append(f"タグ: {', '.join(d['hashtags'][:5])}")
+-                        if d.get('aliases'):
+-                            lingo_parts.append(f"呼び方: {', '.join(d['aliases'][:8])}")
+-                        if lingo_parts:
+-                            lore_blocks.append(f"▼{matched_member.member_name}のファン用語:\n" + " / ".join(lingo_parts))
+-                    except json.JSONDecodeError:
+-                        pass
+-
+-                # 修正: もちこの感想（HolomemFeeling）も注入
+-                # Gemini File API経由でしか反映されなかった感想データを
+-                # Groqフォールバック時にも反映されるよう internal_context に追加
+-                feeling = session_lore.query(HolomemFeeling).filter_by(
+-                    member_name=matched_member.member_name
+-                ).first()
+-                if feeling and feeling.summary_feeling:
+-                    feeling_line = f"▼もちこの{matched_member.member_name}への気持ち（推し度{feeling.love_level}/100）:\n{feeling.summary_feeling[:200]}"
+-                    lore_blocks.append(feeling_line)
+-
+-                if lore_blocks:
+-                    internal_context += f"\n\n【{matched_member.member_name}詳細情報】\n" + "\n\n".join(lore_blocks)
+-    except Exception as e:
+-        logger.error(f"Member lore injection error: {e}")
++    if detected_names or 'ホロ' in message or 'VTuber' in message:
++        holo_evidence = get_holo_evidence_context(message, detected_names)
++
+@@ -7152,1 +7178,1 @@
+-        taught_ctx = get_taught_knowledge_context(message)
++        taught_ctx = get_taught_knowledge_context(message, user_uuid=user_data.uuid)
+@@ -7172,2 +7198,3 @@
+-    if len(internal_context) > 3500:
+-        internal_context = internal_context[:3500] + "\n…(コンテキスト省略)"
++    internal_context = hq.ranked_context(message, internal_context, budget=3000 if holo_evidence else 6000)
++    if holo_evidence:
++        internal_context = "【ホロライブ関連根拠】\n" + holo_evidence + "\n\n" + internal_context
+@@ -7268,0 +7296,1 @@
++{hq.GROUNDING_RULES}
+@@ -7283,1 +7311,1 @@
+-   - 日常会話の相槌や例え話に、もちこらしいホロライブ愛が自然に滲み出るのはOKです（例:「それめっちゃわかる、みこちも配信で言ってたし」）。無理に話題を脱線させるのはNGですが、遠慮しすぎず素を出してください。
++   - 日常会話の相槌や例え話に、もちこらしいホロライブ愛が自然に滲み出るのはOKです（例:「それめっちゃわかる！ホロライブでもそういう話題あるよね」）。無理に話題を脱線させるのはNGですが、遠慮しすぎず素を出してください。
+@@ -7301,1 +7329,1 @@
+-3. **【ホロライブ最新ニュース】や【人物データ】の情報があれば、それを事実として回答に使ってください。**
++3. **【ホロライブ最新ニュース】や【人物データ】の情報があれば、情報源と日付を考慮して回答に使ってください。**
+@@ -7303,1 +7331,1 @@
+-5. **【もちこの〇〇への想い】や【最近見た〇〇の配信】がある場合、それはあなた自身の記憶・体験として自然に会話に織り交ぜてください。**
++5. **【もちこの〇〇への想い】や【最近見た〇〇の配信】がある場合、それは収集情報への感想です。視聴体験と断定せず自然に会話に活かしてください。**
+@@ -7329,1 +7357,1 @@
+-  【人物データ】や【参考】に詳細がなくても、「**知らない**」「**勉強不足**」と即答してはいけません。
++  【人物データ】や【参考】に詳細がなくても、事実を確認できない場合は正直に伝えてください。
+@@ -7338,1 +7366,1 @@
+-# 【与えられた前提知識（以下の情報は事実として扱ってください）】
++# 【参考資料（出典・信頼度を区別し、事実を検証して使用）】
+@@ -7372,1 +7400,5 @@
+-    if _need_gemini:
++    if provider_override == 'gemini':
++        response = call_gemini(system_prompt, normalized_message, history_for_ai, gemini_max_tokens)
++    elif provider_override == 'groq':
++        response = call_groq(system_prompt, normalized_message, history_for_ai, groq_max_tokens, task_type=_task_type)
++    elif _need_gemini:
+@@ -7381,0 +7414,2 @@
++        if provider_override:
++            return None
+@@ -7459,11 +7493,4 @@
+-    normalized = knowledge_base.normalize_query(message)
+-    detected = holomem_manager.detect_in_message(normalized)
+-    
+-    if not detected: return None
+-    
+-    logger.info(f"🎀 ホロメン検出 (RAG): {detected}")
+-    
+-    if detected == 'さくらみこ':
+-        for kw, resp in get_sakuramiko_special_responses().items():
+-            if kw in message: return resp
+-    
++    detected = holomem_manager.detect_in_message(message)
++    if not detected and not hq.expand_groups(message):
++        return None
++    # Route all Hololive questions through the same evidence-based answer generator.
+@@ -8659,1 +8686,1 @@
+-                holomem_resp = process_holomem_in_chat(message, user_data, history)
++                holomem_resp = process_holomem_in_chat(message, user_data, history, session=session)
