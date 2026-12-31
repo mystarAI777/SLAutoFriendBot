@@ -54,9 +54,16 @@ def canonical_names(query, mappings, limit=5):
     occupied = set()
     found = []
     for alias, possible in sorted(owners.items(), key=lambda x: (-len(x[0]), x[0])):
-        if len(possible) != 1:
+        if len(possible) != 1 or alias not in q:
             continue
-        for match in re.finditer(re.escape(alias), q):
+        pattern = re.escape(alias)
+        if re.fullmatch(r"[ァ-ヶー]+", alias):
+            # "ミオ" must not match inside another katakana word ("ミオグロビン").
+            pattern = r"(?<![ァ-ヶー])" + pattern + r"(?![ァ-ヶ])"
+        elif re.fullmatch(r"[ぁ-ん]{2}", alias):
+            # "ぐら" must not match inside "このぐらい".
+            pattern = r"(?<![ぁ-ん])" + pattern
+        for match in re.finditer(pattern, q):
             span = set(range(match.start(), match.end()))
             if occupied & span:
                 continue
@@ -65,6 +72,92 @@ def canonical_names(query, mappings, limit=5):
             if name not in found:
                 found.append(name)
     return list(dict.fromkeys(expand_groups(query) + found))[:limit]
+
+# Ordinary words that are also part of a member name; they need an honorific.
+COMMON_WORDS = frozenset(norm(w) for w in (
+    "はじめ", "いろは", "かなた", "まつり", "さくら", "すいせい", "大空", "夜空", "大神", "白銀", "夏色",
+    "一条", "桐生", "赤井", "天音", "ココ", "アキ", "メル", "シオン", "ダークネス", "星街", "白上"))
+HONORIFICS = ("ちゃん", "たん", "さん", "先輩", "様")
+
+def member_aliases(official, keywords, nicknames):
+    """Give every alias one owner: official name > nickname table > official member's alias > given name."""
+    official = [n for n in dict.fromkeys(official) if n]
+    formal = {norm(n): n for n in official}
+    given = {}
+    for alias in {norm(a) for k, v in keywords.items() for a in [k, *v]}:
+        if len(alias) >= 2 and alias not in formal:
+            hits = [n for key, n in formal.items() if key.endswith(alias)] or [
+                n for key, n in formal.items() if key.startswith(alias)]
+            if len(hits) == 1:
+                given[alias] = hits[0]
+    owners = {}
+    for name, aliases in keywords.items():
+        # A dictionary item such as a hashtag listing one official name belongs to that member.
+        linked = {formal[norm(a)] for a in aliases if norm(a) in formal}
+        owner = formal.get(norm(name)) or given.get(norm(name)) or (next(iter(linked)) if len(linked) == 1 else name)
+        for alias in [name, *aliases]:
+            owners.setdefault(norm(alias), set()).add(owner)
+    chosen = {}
+    for alias, possible in owners.items():
+        if len(alias) < 2 or alias in COMMON_WORDS:
+            continue
+        members = possible & set(official)
+        if alias in given:
+            chosen[alias] = given[alias]
+        elif len(members) == 1:
+            chosen[alias] = next(iter(members))
+        elif len(possible) == 1:
+            chosen[alias] = next(iter(possible))
+    for alias, name in given.items():
+        if alias in COMMON_WORDS and formal[norm(name)] == name and norm(name).endswith(alias):
+            for suffix in HONORIFICS:
+                chosen.setdefault(alias + suffix, name)
+    for alias, name in nicknames.items():
+        if len(norm(alias)) >= 2:
+            chosen[norm(alias)] = name
+    chosen.update(formal)
+    result = {}
+    for alias, name in chosen.items():
+        result.setdefault(name, []).append(alias)
+    return result
+
+ARTICLE_DATE = re.compile(r"(20\d{2})年(\d{1,2})月(\d{1,2})日")
+
+def article_parts(title, content):
+    """Split a collected article into clean title, body without page furniture, and publication date."""
+    raw_title = " ".join(str(title or "").split())
+    text = " ".join(str(content or "").split())
+    found = ARTICLE_DATE.match(raw_title) or ARTICLE_DATE.search(text[:len(raw_title) + 40])
+    date = "%s-%02d-%02d" % (found[1], int(found[2]), int(found[3])) if found else ""
+    clean = re.sub(r"^20\d{2}年\d{1,2}月\d{1,2}日\s*", "", raw_title).lstrip("・ ").strip()
+    for _ in range(3):
+        before = text
+        text = re.sub(r"^20\d{2}年\d{1,2}月\d{1,2}日\s*", "", text).lstrip("・ ")
+        if clean and text.startswith(clean):
+            text = text[len(clean):].lstrip()
+        if text == before:
+            break
+    # The table of contents repeats the headings and ends with the related-articles link.
+    text = re.sub(r"目次.{0,400}?関連記事\s*", "", text, count=1)
+    for marker in ("関連記事", "おすすめサイト", "SHARE ポスト", "コメントはお気軽に"):
+        text = text.split(marker, 1)[0]
+    text = re.sub(r"(^|\s)目次\s", " ", text).lstrip("、 ").strip()
+    return clean, (text if len(text) >= 35 else ""), date
+
+def article_excerpt(query, body, limit=350):
+    """Opening sentence plus the sentences closest to the question, in original order."""
+    sentences = [x.strip() for x in re.findall(r"[^。！？!?]+[。！？!?」]*", body) if x.strip()]
+    if not sentences:
+        return ""
+    order = [0] + sorted(range(1, len(sentences)), key=lambda i: (-relevance(query, sentences[i]), i))
+    kept, used = set(), 0
+    for i in order:
+        if used + len(sentences[i]) <= limit:
+            kept.add(i)
+            used += len(sentences[i])
+    if not kept:
+        return sentences[0][:limit - 1] + "…"
+    return "".join(sentences[i] for i in sorted(kept))
 
 def public_url(url):
     """Only HTTP(S) public source links, no userinfo or nonstandard schemes."""

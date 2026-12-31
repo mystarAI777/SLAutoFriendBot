@@ -40,7 +40,13 @@ SCENE_WORDS = ("魅力","名場面","エピソード","好き","面白","印象"
                "何した","具体的","ビジネス","元ネタ","懐かし","てぇてぇ","神回","思い出","教えて")
 FRESH_WORDS = ("今配信","配信中","今日","昨日","明日","最新","最近","今夜","何時","予定","次の配信","今週","現在")
 EXPLICIT_SEARCH = ("調べて","検索して","調査して","最新情報","確認して")
-GENERAL_TAGS = {"ゲーム","ライブ","デュエット","楽曲","フェス","歌","コラボ","配信","ダンス","企画","衣装"}
+GENERAL_TAGS = {"ゲーム","ライブ","デュエット","楽曲","フェス","歌","コラボ","配信","ダンス","企画","衣装","ニュース"}
+# Everyday words: they point to a card only when its members are also named.
+WEAK_TAGS = {"警察","if","MV","ガラス","プレゼント","ブーツ","ギフト","主催","メドレー","ラップ","仲直り",
+             "最終回","追いかけっこ","マイクラ","Minecraft","パン屋","6th","ソロライブ","初ソロライブ","並走","即興劇",
+             "ロールプレイ","協力ゲーム","ゲーム対決","ビジネスメール"}
+# One member alone needs an explicit request for a past scene, not just "好き" or "教えて".
+SINGLE_WORDS = ("名場面","エピソード","神回","てぇてぇ","思い出","懐かし")
 FOLLOWUP_WORDS = ("それ","その話","その場面","ソース","出典","いつ","詳しく","元動画","どの配信")
 
 def norm(s):
@@ -95,7 +101,12 @@ def identify(query):
 
 def tag_hits(query,row):
     q=norm(query)
-    return {norm(t) for t in row["tags"] if norm(t) in q and norm(t) not in {norm(g) for g in GENERAL_TAGS}}
+    general={norm(g) for g in GENERAL_TAGS}
+    def present(tag):
+        if re.fullmatch(r"[a-z0-9 ]+",tag):
+            return re.search(r"(?<![a-z0-9])"+re.escape(tag)+r"(?![a-z0-9])",q)
+        return tag in q
+    return {norm(t) for t in row["tags"] if norm(t) not in general and present(norm(t))}
 
 def contextual_query(query,history):
     q=norm(query)
@@ -116,7 +127,9 @@ def select_scenes(query, history=None, catalog=None, limit=3):
     qn=norm(q)
     members,unit=identify(q)
     all_hits=set().union(*(tag_hits(q,r) for r in rows)) if rows else set()
-    if not members and not all_hits:
+    if not members and not all_hits-{norm(t) for t in WEAK_TAGS}:
+        return []
+    if len(members)==1 and not all_hits and q==query and not any(norm(w) in qn for w in SINGLE_WORDS):
         return []
     if not all_hits and not any(norm(w) in qn for w in SCENE_WORDS+FOLLOWUP_WORDS):
         return []

@@ -104,7 +104,9 @@ def fetch_public_article(url, get=None):
         import requests
         from bs4 import BeautifulSoup
         get = get or requests.get
-        with get(u, timeout=(3, 5), allow_redirects=False, stream=True,
+        # canonical_url drops the final slash, but these sites redirect without it.
+        target = u + "/" if urlsplit(url).path.endswith("/") else u
+        with get(target, timeout=(3, 5), allow_redirects=False, stream=True,
                  headers={"User-Agent": "MochikoBot/1.0"}) as response:
             if response.status_code != 200 or "html" not in response.headers.get("Content-Type", "").lower():
                 return "", ""
@@ -118,11 +120,12 @@ def fetch_public_article(url, get=None):
         article = soup.select_one("article") or soup.select_one("main")
         if not article:
             return "", ""
+        time_node = article.select_one("time") or soup.select_one("time")
+        # Read the date first: the header that holds it is removed below.
+        date = (time_node.get("datetime") or time_node.get_text(strip=True)) if time_node else ""
         for node in article.select("script,style,nav,footer,header,aside"):
             node.decompose()
         body = tidy(" ".join(p.get_text(" ", strip=True) for p in article.select("p")), 1800)
-        time_node = soup.select_one("article time") or soup.select_one("time")
-        date = (time_node.get("datetime") or time_node.get_text(strip=True)) if time_node else ""
         return body, tidy(date, 40)
     except Exception:
         return "", ""
