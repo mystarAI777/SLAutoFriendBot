@@ -7188,6 +7188,19 @@ def _fit_groq_prompt(system_prompt: str, err: str) -> Optional[str]:
         return None
     return system_prompt[:end - cut].rstrip() + '\n\n' + system_prompt[end:]
 
+def _groq_create_nonempty(model: str, messages: List[Dict], max_tokens: int) -> str:
+    """推論だけで出力枠を使い切り本文が空になった時は、推論lowで1回だけやり直す。"""
+    response = groq_client.chat.completions.create(model=model, messages=messages, temperature=0.6, max_tokens=max_tokens)
+    content = (response.choices[0].message.content or '').strip()
+    if not content:
+        logger.warning(f"⚠️ Groq本文が空 ({model}): 推論lowで再試行")
+        response = groq_client.chat.completions.create(model=model, messages=messages, temperature=0.6, max_tokens=max_tokens,
+                                                       extra_body={"reasoning_effort": "low"})
+        content = (response.choices[0].message.content or '').strip()
+    if not content:
+        raise ValueError("本文が空")
+    return content
+
 def call_groq(system_prompt: str, message: str, history: List[Dict], max_tokens: int = 600, task_type: str = 'default') -> Optional[str]:
     """Groq API呼び出し。task_type で用途別モデルを選択する。
     task_type: 'chat' | 'search' | 'analysis' | 'default'
@@ -7203,8 +7216,8 @@ def call_groq(system_prompt: str, message: str, history: List[Dict], max_tokens:
     for model in model_list:
         try:
             logger.info(f"🦙 Groq呼び出し [{task_type}]: {model}")
-            response = groq_client.chat.completions.create(model=model, messages=messages, temperature=0.6, max_tokens=max_tokens)
-            return response.choices[0].message.content.strip()
+            response = _groq_create_nonempty(model, messages, max_tokens)
+            return response
         except Exception as e:
             err = str(e)
             _fitted = _fit_groq_prompt(messages[0]["content"], err) if "too large" in err else None
@@ -7212,8 +7225,8 @@ def call_groq(system_prompt: str, message: str, history: List[Dict], max_tokens:
                 logger.warning(f"⚠️ Groq入力超過 ({model}): 参考資料を{len(messages[0]['content']) - len(_fitted)}文字削って再試行")
                 messages[0] = {"role": "system", "content": _fitted}
                 try:
-                    response = groq_client.chat.completions.create(model=model, messages=messages, temperature=0.6, max_tokens=max_tokens)
-                    return response.choices[0].message.content.strip()
+                    response = _groq_create_nonempty(model, messages, max_tokens)
+                    return response
                 except Exception as e2:
                     err = str(e2)
             if "Rate limit" in err or "429" in err:
