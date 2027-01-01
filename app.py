@@ -7175,6 +7175,19 @@ def call_gemini(system_prompt: str, message: str, history: List[Dict], max_outpu
     
     return None
 
+def _fit_groq_prompt(system_prompt: str, err: str) -> Optional[str]:
+    """Groqの「Request too large (Limit X, Requested Y)」に合わせ、参考資料の末尾だけを削る。"""
+    m = re.search(r'Limit (\d+), Requested (\d+)', err)
+    start = system_prompt.find('# 【参考資料')
+    end = system_prompt.find('# 【外部検索結果】', start)
+    if not m or start < 0 or end < 0:
+        return None
+    # 日本語は1文字が約1トークン以下。余裕を500見て、超過トークン数と同じ文字数以上を削る
+    cut = int((int(m.group(2)) - int(m.group(1)) + 500) * 1.3)
+    if cut <= 0 or cut >= end - start - 300:
+        return None
+    return system_prompt[:end - cut].rstrip() + '\n\n' + system_prompt[end:]
+
 def call_groq(system_prompt: str, message: str, history: List[Dict], max_tokens: int = 600, task_type: str = 'default') -> Optional[str]:
     """Groq API呼び出し。task_type で用途別モデルを選択する。
     task_type: 'chat' | 'search' | 'analysis' | 'default'
@@ -7194,6 +7207,15 @@ def call_groq(system_prompt: str, message: str, history: List[Dict], max_tokens:
             return response.choices[0].message.content.strip()
         except Exception as e:
             err = str(e)
+            _fitted = _fit_groq_prompt(messages[0]["content"], err) if "too large" in err else None
+            if _fitted:
+                logger.warning(f"⚠️ Groq入力超過 ({model}): 参考資料を{len(messages[0]['content']) - len(_fitted)}文字削って再試行")
+                messages[0] = {"role": "system", "content": _fitted}
+                try:
+                    response = groq_client.chat.completions.create(model=model, messages=messages, temperature=0.6, max_tokens=max_tokens)
+                    return response.choices[0].message.content.strip()
+                except Exception as e2:
+                    err = str(e2)
             if "Rate limit" in err or "429" in err:
                 groq_model_manager.mark_limited(model, 5)
                 logger.warning(f"⚠️ Groq制限 ({model}): {err[:80]}")
